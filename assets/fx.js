@@ -63,29 +63,44 @@
   once('.band', b => b.classList.add('inview'), { threshold: 0.12 });
   once('.eyebrow', e => decode(e, 800), { threshold: 0.6 });
 
-  // ---------------------------------------------------------------- hash rain behind everything: trails fall, characters churn
+  // ---------------------------------------------------------------- the living background: hash rain that runs faster when you scroll,
+  // a grid of dots that leans away from the pointer, and a ring that ripples out every time she actually does something
   const rain = $('#rain');
   if (rain && !RM) {
-    const x = rain.getContext('2d'); let W = 0, Hh = 0, fs = 14, lh = 16, cols = 0, drops = [], last = 0, run = true;
-    const dpr = Math.min(devicePixelRatio || 1, 1.5);
+    const x = rain.getContext('2d'); let W = 0, Hh = 0, fs = 14, lh = 16, cols = 0, drops = [], last = 0, run = true, boost = 0, lastY = scrollY, mx = -999, my = -999;
+    const dpr = Math.min(devicePixelRatio || 1, 1.5), GAP = 44, ripples = [];
+    const MINTS = Array.from({ length: 16 }, (_, i) => `rgba(125,249,195,${Math.min(.75, i / 20).toFixed(3)})`), CREAMS = Array.from({ length: 16 }, (_, i) => `rgba(225,222,214,${(i / 60).toFixed(3)})`);
     const mk = init => ({ y: init ? Math.random() * Hh : -Math.random() * Hh * .6, v: 22 + Math.random() * 70, len: 5 + rnd(16), ch: Array.from({ length: 22 }, () => HX[rnd(16)]), on: Math.random() < .4, mint: Math.random() < .06 });
     const size = () => { W = innerWidth; Hh = innerHeight; rain.width = W * dpr; rain.height = Hh * dpr; x.setTransform(dpr, 0, 0, dpr, 0, 0); fs = W < 760 ? 11 : 13; lh = fs * 1.25; cols = Math.ceil(W / (fs * 1.5)); drops = Array.from({ length: cols }, () => mk(true)); x.font = `${fs}px PM, monospace`; x.textBaseline = 'top'; };
     size(); addEventListener('resize', size);
     const trail = []; let lt = 0;
-    if (fine) addEventListener('pointermove', e => { const n = performance.now(); if (n - lt < 28) return; lt = n; trail.push({ x: e.clientX + (Math.random() - .5) * 8, y: e.clientY + (Math.random() - .5) * 8, ch: HX[rnd(16)], life: 1, vy: .3 + Math.random() * .7, m: Math.random() < .25 }); if (trail.length > 60) trail.shift(); }, { passive: true });
+    addEventListener('pointermove', e => { mx = e.clientX; my = e.clientY; if (!fine) return; const n = performance.now(); if (n - lt < 28) return; lt = n; trail.push({ x: e.clientX + (Math.random() - .5) * 8, y: e.clientY + (Math.random() - .5) * 8, ch: HX[rnd(16)], life: 1, vy: .3 + Math.random() * .7, m: Math.random() < .25 }); if (trail.length > 60) trail.shift(); }, { passive: true });
+    addEventListener('scroll', () => { const dy = Math.abs(scrollY - lastY); lastY = scrollY; boost = Math.min(4, boost + dy / 70); }, { passive: true });
+    addEventListener('vera:pulse', e => { const d = e.detail || {}; ripples.push({ x: d.x != null ? d.x : W * (.12 + Math.random() * .76), y: d.y != null ? d.y : Hh * (.18 + Math.random() * .64), t: performance.now() }); if (ripples.length > 6) ripples.shift(); });
     document.addEventListener('visibilitychange', () => { run = !document.hidden; if (run) requestAnimationFrame(loop); });
     function loop(now) {
       if (!run) return; requestAnimationFrame(loop);
       if (now - last < 41) return; const dt = Math.min(.1, (now - last) / 1000); last = now;
       x.clearRect(0, 0, W, Hh);
+      // the grid
+      const off = -(scrollY * .12) % GAP, live = ripples.filter(r => now - r.t < 2400); live.forEach(r => { r.a = Math.max(0, (now - r.t) / 2400); });
+      for (let gy = off; gy < Hh + GAP; gy += GAP) for (let gx = GAP / 2; gx < W; gx += GAP) {
+        let al = .055, px = gx, py = gy; const dx = gx - mx, dy = gy - my, d2 = dx * dx + dy * dy;
+        if (d2 < 32400) { const k = 1 - Math.sqrt(d2) / 180; al += k * .32; px += dx / 180 * k * 12; py += dy / 180 * k * 12; }
+        for (const r of live) { const R = r.a * Math.max(W, Hh) * .75, band = Math.abs(Math.hypot(gx - r.x, gy - r.y) - R); if (band < 34) al += (1 - band / 34) * .5 * (1 - r.a); }
+        x.fillStyle = al > .2 ? MINTS[Math.min(15, (al * 20) | 0)] : CREAMS[Math.min(15, (al * 60) | 0)]; x.fillRect(px - .9, py - .9, 1.8, 1.8);
+      }
+      for (const r of live) { const R = r.a * Math.max(W, Hh) * .75; if (R < 1) continue; x.strokeStyle = `rgba(125,249,195,${(.22 * (1 - r.a)).toFixed(3)})`; x.lineWidth = 1; x.beginPath(); x.arc(r.x, r.y, R, 0, 7); x.stroke(); }
+      // the rain
+      boost *= .9;
       for (let c = 0; c < cols; c++) {
-        const d = drops[c]; if (!d.on) { if (Math.random() < .004) Object.assign(d, mk(false), { on: true }); continue; }
-        d.y += d.v * dt; if (Math.random() < .5) d.ch[rnd(d.ch.length)] = HX[rnd(16)];
+        const d = drops[c]; if (!d.on) { if (Math.random() < .004 + boost * .012) Object.assign(d, mk(false), { on: true }); continue; }
+        d.y += d.v * dt * (1 + boost * 1.6); if (Math.random() < .5) d.ch[rnd(d.ch.length)] = HX[rnd(16)];
         const cx = c * fs * 1.5 + 2;
         for (let k = 0; k < d.len; k++) {
           const y = d.y - k * lh; if (y < -lh || y > Hh) continue;
-          const a = k === 0 ? .55 : (1 - k / d.len) * .2;
-          x.fillStyle = k === 0 && d.mint ? `rgba(125,249,195,${a + .2})` : `rgba(225,222,214,${a})`;
+          const al = k === 0 ? .55 : (1 - k / d.len) * (.2 + boost * .05);
+          x.fillStyle = k === 0 && d.mint ? `rgba(125,249,195,${al + .2})` : `rgba(225,222,214,${al})`;
           x.fillText(d.ch[k % d.ch.length], cx, y);
         }
         if (d.y - d.len * lh > Hh) Object.assign(d, mk(false), { on: Math.random() < .55 });
@@ -114,7 +129,12 @@
 
   // ---------------------------------------------------------------- scroll: progress line, the section you're in, the hero drifting back, giant numerals sliding
   const links = $$('.nav .lk'), prog = $('#prog'), secs = links.map(l => $('#' + l.dataset.s)).filter(Boolean);
-  const face = $('.hero .face'), copy = $('.hero .copy'), nums = $$('.bignum'), kins = $$('.kin .kt');
+  const face = $('.hero .face'), copy = $('.hero .copy'), nums = $$('.bignum'), kins = $$('.kin .kt'), flows = $$('svg.flow');
+  // chapters down the right edge
+  const side = document.createElement('nav'); side.className = 'chapters'; side.setAttribute('aria-label', 'Chapters');
+  const CH = [['talk', 'Talk'], ['mine', 'Yours'], ['trade', 'Trade'], ['check', 'Check'], ['guard', 'Guard'], ['vault', 'Vault'], ['qday', 'Q-Day'], ['rules', 'Rules'], ['how', 'How'], ['now', 'Now']].filter(([id]) => $('#' + id));
+  side.innerHTML = CH.map(([id, l]) => `<a href="#${id}" data-c="${id}"><span>${l}</span><i></i></a>`).join(''); document.body.append(side);
+  const chs = CH.map(([id]) => $('#' + id));
   let ticking = false;
   const onScroll = () => {
     ticking = false;
@@ -122,6 +142,11 @@
     if (prog) prog.style.transform = `scaleX(${h > 0 ? (y / h).toFixed(4) : 0})`;
     let cur = secs[0] && secs[0].id; for (const s of secs) if (s.getBoundingClientRect().top < innerHeight * .42) cur = s.id;
     links.forEach(l => l.classList.toggle('on', l.dataset.s === cur));
+    let cc = null; chs.forEach(el => { if (el && !el.hidden && el.getBoundingClientRect().top < innerHeight * .45) cc = el.id; });
+    side.querySelectorAll('a').forEach(a => { a.classList.toggle('on', a.dataset.c === cc); a.hidden = !!($('#' + a.dataset.c) || {}).hidden; });
+    side.classList.toggle('show', y > innerHeight * .6);
+    flows.forEach(f => { const r = f.getBoundingClientRect(), p = clamp((innerHeight * .85 - r.top) / (innerHeight * .55), 0, 1), path = f.querySelector('path');
+      if (path) path.style.strokeDashoffset = String((900 * (1 - p)).toFixed(1)); f.querySelectorAll('circle').forEach((c, i) => c.classList.toggle('lit', p >= i / 4 - .001)); f.querySelectorAll('.lbl text').forEach((t, i) => t.classList.toggle('lit', p >= i / 4 - .001)); });
     if (!RM && y < innerHeight * 1.2) {
       if (face) face.style.transform = `translateY(${(y * .16).toFixed(1)}px) scale(${(1 - Math.min(y / innerHeight, 1) * .05).toFixed(4)})`;
       if (copy) copy.style.transform = `translateY(${(y * .06).toFixed(1)}px)`;

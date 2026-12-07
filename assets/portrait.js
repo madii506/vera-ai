@@ -48,7 +48,7 @@
         if (t === '.' || !v) continue;
         const px = ox + cc / step * cw, py = oy + rr / step * ch;
         const base = t === 'a' ? LV : Math.min(LV - 1, Math.round((v / 9) * (LV - 1) * (t === 's' ? 1.3 : 1)));
-        cells.push({ px, py, row: rr, base, a: t === 'a', k: (rr * cols + cc) % (SS.length - 1), rt: (py - oy) / (size) * .9 + Math.random() * .55, hot: 0 });
+        cells.push({ px, py, row: rr, base, a: t === 'a', k: (rr * cols + cc) % (SS.length - 1), rt: (py - oy) / (size) * .9 + Math.random() * .55, hot: 0, ang: -Math.PI / 2 + (Math.random() - .5) * 2.6, dist: 60 + Math.random() * 420, cut: Math.random() });
       }
       return true;
     }
@@ -60,7 +60,7 @@
       const scan = oy + ((t * .16) % 1.35) * (Hh - 2 * oy) - 20;
       if (now > nextGlitch) { glitchRow = (Math.random() * G.rows) | 0; glitchUntil = now + 140; nextGlitch = now + 4500 + Math.random() * 5000; }
       const gOn = now < glitchUntil, gShift = gOn ? (Math.random() < .5 ? -1 : 1) * cw * (2 + ((Math.random() * 3) | 0)) : 0;
-      const R2 = (o.radius || 70) ** 2;
+      const R2 = (o.radius || 70) ** 2, sp = o.scatter ? Math.min(1, Math.max(0, scrollY / (innerHeight * .85))) : 0, se = sp * sp;
       for (let i = 0; i < cells.length; i++) {
         const c = cells[i]; let lv = c.base, k;
         if (!booted) {
@@ -74,8 +74,9 @@
         if (Math.abs(c.py - scan) < ch * 1.2 && !c.a) { lv = Math.min(LV - 1, lv + 4); }
         if (c.a) lv = LV;
         k = HX.indexOf(SS[c.k]);
-        let px = c.px; if (gOn && Math.abs(c.row - glitchRow) < 3 * step) px += gShift;
-        x.drawImage(atlas, k * tw, lv * th, tw, th, Math.round(px * dpr), Math.round(c.py * dpr), tw, th);
+        let px = c.px, py = c.py; if (gOn && Math.abs(c.row - glitchRow) < 3 * step) px += gShift;
+        if (sp > 0) { if (sp > .1 + c.cut * .9) continue; px += Math.cos(c.ang) * c.dist * se; py += Math.sin(c.ang) * c.dist * se; if (se > .02) { lv = Math.max(1, lv - Math.round(sp * 4)); if (Math.random() < sp * .3) c.k = (c.k + 5) % (SS.length - 1); } }
+        x.drawImage(atlas, k * tw, lv * th, tw, th, Math.round(px * dpr), Math.round(py * dpr), tw, th);
       }
       if (!booted && t > 1.9) booted = true;
     }
@@ -93,7 +94,7 @@
 
   const hero = $('#portrait'), end = $('#endface');
   load.then(() => {
-    const P = hero && Portrait(hero, { radius: 64, scale: 1.1, dy: .02 }), E = end && Portrait(end, { dim: .55, noBoot: true, radius: 90, scale: 1.08, dy: .04 });
+    const P = hero && Portrait(hero, { radius: 64, scale: 1.1, dy: .02, scatter: true }), E = end && Portrait(end, { dim: .55, noBoot: true, radius: 90, scale: 1.08, dy: .04 });
     [P, E].forEach(p => p && p.build());
     if (RM) { [P, E].forEach(p => p && p.still()); return; }
     if (E) E.boot();

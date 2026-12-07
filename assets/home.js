@@ -10,7 +10,9 @@
     d.innerHTML = `<time>${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })}</time><span></span>`; thl.prepend(d);
     const sp = d.querySelector('span'); if (RM) sp.textContent = msg; else { let i = 0; const ty = () => { i += 2; sp.textContent = msg.slice(0, i); if (i < msg.length) setTimeout(ty, 14); }; ty(); }
     while (thl.children.length > 4) thl.lastChild.remove();
+    DID++; dispatchEvent(new CustomEvent('vera:pulse'));
   }
+  let DID = 0; const AWAKE = Date.now();
   const icon = u => !u ? '' : /^data:image\//.test(u) ? u : '/api/img?u=' + encodeURIComponent(u);
   const img = (u, c = '') => u ? `<img class="${c}" src="${esc(icon(u))}" alt="" loading="lazy">` : `<span class="ph ${c}"></span>`;
   document.addEventListener('error', e => { if (e.target && e.target.tagName === 'IMG') e.target.classList.add('noimg'); }, true);
@@ -85,10 +87,47 @@
         xr = `<div class="xray"><div class="xh"><span>Largest accounts on chain</span><em>top 1 ${pc[0].toFixed(1)}% · top 10 ${top10.toFixed(1)}% · pools and exchanges included</em></div><div class="xb">${pc.slice(0, 20).map((v, i) => `<i style="--h:${Math.max(3, v / mx * 100).toFixed(1)}%;animation-delay:${i * 35}ms" title="#${i + 1}: ${v.toFixed(2)}% of supply"></i>`).join('')}</div></div>`;
       }
     } catch (e) { }
-    think(`Checked ${t.symbol}: ${sc.s}/100, ${VWORD[sc.verdict].toLowerCase()}.`);
-    return { kind: 'coin', mint: t.id, extra: xr, score: sc.s, verdict: sc.verdict, title: `${t.symbol} · ${t.name}`, icon: t.icon,
+    // on chain: the mint itself, and the Token-2022 traps a score from an API can miss
+    const more = []; let prog = '—';
+    try {
+      const mi = await rpc('getAccountInfo', [t.id, { encoding: 'jsonParsed' }]), v = mi && mi.value, info = v && v.data && v.data.parsed && v.data.parsed.info;
+      if (info) {
+        prog = v.owner === TOKEN22 ? 'Token-2022' : 'Token';
+        for (const e of info.extensions || []) {
+          const st = e.state || {};
+          if (e.extension === 'permanentDelegate' && st.delegate) more.push(['bad', `A permanent delegate, ${short(st.delegate)}, can move or burn anyone's tokens`, 35]);
+          else if (e.extension === 'transferFeeConfig') { const bps = ((st.newerTransferFee || st.olderTransferFee) || {}).transferFeeBasisPoints || 0; if (bps > 0) more.push([bps > 500 ? 'bad' : 'warn', `Every transfer pays a ${(bps / 100).toFixed(2)}% fee to the issuer`, bps > 500 ? 20 : 6]); }
+          else if (e.extension === 'transferHook' && st.programId) more.push(['warn', `Every transfer runs another program: ${short(st.programId)}`, 10]);
+          else if (e.extension === 'nonTransferable') more.push(['bad', 'It can\'t be transferred, so you could never sell it', 40]);
+          else if (e.extension === 'defaultAccountState' && st.accountState === 'frozen') more.push(['bad', 'New holders start frozen until the issuer lets them out', 25]);
+          else if (e.extension === 'pausableConfig') more.push(['warn', 'The issuer can pause every transfer', 8]);
+          else if (e.extension === 'mintCloseAuthority' && st.closeAuthority) more.push(['warn', 'The issuer can close the mint', 4]);
+        }
+        if (prog === 'Token-2022' && !more.length) more.push(['ok', 'Token-2022, and none of its extensions can trap you', 0]);
+      }
+    } catch (e) { }
+    // the exit: $100 in, straight back out, at this second
+    let rt = '—';
+    if (t.id !== USDC_MINT) try {
+      const qi = await quote(USDC_MINT, t.id, '100000000', 100), qo = await quote(t.id, USDC_MINT, qi.outAmount, 100), back = +qo.outAmount / 1e6, loss = 100 - back;
+      rt = (loss > 0 ? '−' : '+') + Math.abs(loss).toFixed(2) + '%';
+      more.push(loss > 10 ? ['bad', `A round trip loses ${loss.toFixed(1)}%: $100 in comes back as ${usd(back, 2)}`, 15] : loss > 3 ? ['warn', `A round trip loses ${loss.toFixed(1)}%: $100 in comes back as ${usd(back, 2)}`, 5] : ['ok', `You can get out: $100 in comes back as ${usd(back, 2)}`, 0]);
+    } catch (e) { if (/route/i.test(e.message)) more.push(['bad', 'Jupiter finds no route to sell it back to USDC right now', 20]); }
+    let s2 = sc.s; more.forEach(([lvl, txt, pts]) => { sc.flags.push({ lvl, txt }); s2 -= pts; });
+    const nb = sc.flags.filter(x => x.lvl === 'bad').length; s2 = clamp(Math.round(s2), 0, 100); if (nb) s2 = Math.min(s2, 70); if (nb > 1) s2 = Math.min(s2, 45);
+    sc.s = s2; sc.verdict = s2 >= 75 ? 'ok' : s2 >= 50 ? 'warn' : 'bad'; sc.flags.sort((x, y) => 'bwo'.indexOf(x.lvl[0]) - 'bwo'.indexOf(y.lvl[0]));
+    // the price path, from Jupiter's own 24h / 6h / 1h / 5m moves
+    let spark = '';
+    const pts = [['24h', t.stats24h], ['6h', t.stats6h], ['1h', t.stats1h], ['5m', t.stats5m]].filter(([, st]) => st && st.priceChange != null && t.usdPrice).map(([k, st]) => [k, t.usdPrice / (1 + st.priceChange / 100)]).concat(t.usdPrice ? [['now', t.usdPrice]] : []);
+    if (pts.length >= 3) {
+      const W = 340, H = 78, vals = pts.map(p => p[1]), mn = Math.min(...vals), mx = Math.max(...vals), rg = (mx - mn) || mx * .01 || 1;
+      const xy = pts.map((p, i) => [16 + i * (W - 32) / (pts.length - 1), 10 + (1 - (p[1] - mn) / rg) * (H - 34)]), up = vals[vals.length - 1] >= vals[0];
+      spark = `<div class="spark"><div class="xh"><span>Price path</span><em>rebuilt from Jupiter's own ${pts.slice(0, -1).map(p => p[0]).join(', ')} moves</em></div><svg viewBox="0 0 ${W} ${H}" class="${up ? 'up' : 'dn'}"><path d="M${xy.map(p => p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join(' L')}"/>${xy.map((p, i) => `<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="3.2" style="animation-delay:${(.5 + i * .18).toFixed(2)}s"/><text x="${p[0].toFixed(1)}" y="${H - 4}">${pts[i][0]}</text>`).join('')}</svg></div>`;
+    }
+    think(`Checked ${t.symbol}: ${sc.s}/100, ${VWORD[sc.verdict].toLowerCase()}. Round trip ${rt}.`);
+    return { kind: 'coin', mint: t.id, extra: spark + xr, score: sc.s, verdict: sc.verdict, title: `${t.symbol} · ${t.name}`, icon: t.icon,
       say: sc.verdict === 'ok' ? 'Nothing on chain worries me here.' : sc.verdict === 'warn' ? 'Tradeable, with things you should know first.' : 'I would not touch this one.',
-      facts: [['Price', usd(t.usdPrice)], ['Market cap', big(t.mcap)], ['Liquidity', big(t.liquidity)], ['Holders', num(t.holderCount)], ['24h', pctTxt(t.stats24h && t.stats24h.priceChange)], ['Age', ageTxt(sc.age)]],
+      facts: [['Price', usd(t.usdPrice)], ['Market cap', big(t.mcap)], ['Liquidity', big(t.liquidity)], ['Holders', num(t.holderCount)], ['24h', pctTxt(t.stats24h && t.stats24h.priceChange)], ['Age', ageTxt(sc.age)], ['Program', prog], ['Round trip', rt]],
       flags: sc.flags };
   }
 
@@ -365,6 +404,27 @@
   if ('IntersectionObserver' in window) new IntersectionObserver(es => { tr.vis = es[0].isIntersecting; }).observe($('#tradeCard')); else tr.vis = true;
   setInterval(() => { if (tr.vis && !document.hidden) requote(); }, 15000);
 
+  // ---------------------------------------------------------------- the same trade on single venues, against her route
+  let LABELS = null;
+  const VWANT = ['Raydium', 'Raydium CLMM', 'Raydium CP', 'Whirlpool', 'Meteora DLMM', 'PancakeSwap', 'SolFi', 'HumidiFi', 'Phoenix', 'Lifinity V2', 'Tessera V', 'ZeroFi', 'GoonFi', 'Obric V2'];
+  async function compareVenues() {
+    const box = $('#tVen'), amt = parseFloat(tIn.value), fi = TOK[tr.from], to = TOK[tr.to]; box.classList.remove('on');
+    if (!tr.q || !(amt > 0) || !fi || !to) { box.innerHTML = '<div class="empty">Get a quote first.</div>'; return; }
+    box.innerHTML = '<div class="empty scanning"><span class="sweep"></span>Asking each venue on its own…</div>';
+    try { if (!LABELS) LABELS = Object.values(await jget('/swap/v1/program-id-to-label')); } catch (e) { box.innerHTML = '<div class="empty">Jupiter didn\'t answer. Try again.</div>'; return; }
+    const raw = String(Math.round(amt * 10 ** fi.decimals)), best = +tr.q.outAmount / 10 ** to.decimals, rows = [];
+    for (const l of VWANT.filter(x => LABELS.includes(x)).slice(0, 6)) {
+      try { const r = await fetch(`${JUP}/swap/v1/quote?inputMint=${fi.mint}&outputMint=${to.mint}&amount=${raw}&slippageBps=${tr.slip}&dexes=${encodeURIComponent(l)}`); const j = await r.json().catch(() => ({})); rows.push({ l, out: r.ok && j.outAmount ? +j.outAmount / 10 ** to.decimals : null }); } catch (e) { rows.push({ l, out: null }); }
+      await sleep(150);
+    }
+    const mxo = Math.max(best, ...rows.map(r => r.out || 0));
+    box.innerHTML = `<div class="vrow best"><span>Her route · ${esc(routeLabel(tr.q))}</span><i style="--w:${(best / mxo * 100).toFixed(1)}%"></i><b>${fmt(best)} ${esc(to.symbol)}</b></div>` + rows.sort((a, b) => (b.out || 0) - (a.out || 0)).map((r, i) => `<div class="vrow" style="animation-delay:${(i + 1) * 80}ms"><span>${esc(r.l)} only</span><i style="--w:${r.out ? (r.out / mxo * 100).toFixed(1) : 0}%;transition-delay:${(i + 1) * 80}ms"></i><b>${r.out ? `${fmt(r.out)} <small>${((r.out - best) / best * 100).toFixed(2)}%</small>` : '<small>no route alone</small>'}</b></div>`).join('');
+    requestAnimationFrame(() => requestAnimationFrame(() => box.classList.add('on')));
+    const beat = rows.filter(r => r.out != null && r.out > best).length;
+    think(`Asked ${rows.length} venues alone for ${fmt(amt)} ${fi.symbol} → ${to.symbol}. ${beat ? `${beat} beat her route by a hair` : 'None beat her route'}.`);
+  }
+  $('#tCmp').addEventListener('click', compareVenues);
+
   // ---------------------------------------------------------------- the strip: what she's watching, scored
   let WATCH = [];
   async function loadWatch() {
@@ -386,9 +446,59 @@
   const cel = { d: $('#cd'), h: $('#ch'), m: $('#cm'), s: $('#cs') };
   function tick() {
     let d = Math.max(0, QDAY - Date.now()); const v = { d: Math.floor(d / 864e5) }; d -= v.d * 864e5; v.h = Math.floor(d / 36e5); d -= v.h * 36e5; v.m = Math.floor(d / 6e4); v.s = Math.floor((d - v.m * 6e4) / 1000);
+    { const qd = $('#nQd'); if (qd) qd.textContent = v.d; }
     for (const k in v) { const s = k === 'd' ? String(v[k]) : String(v[k]).padStart(2, '0'); if (cel[k].textContent !== s) { cel[k].textContent = s; if (!RM) { cel[k].classList.remove('ticked'); void cel[k].offsetWidth; cel[k].classList.add('ticked'); } } }
   }
   tick(); setInterval(tick, 1000);
+
+  // ---------------------------------------------------------------- send: she checks the address before anything leaves your wallet
+  const ATA_PROG = 'ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL'; let PENDING = null;
+  async function counterparties(me) {
+    const out = new Set();
+    try {
+      const sigs = await rpc('getSignaturesForAddress', [me, { limit: 8 }]);
+      const txs = await Promise.all((sigs || []).slice(0, 8).map(x => rpc('getTransaction', [x.signature, { encoding: 'jsonParsed', maxSupportedTransactionVersion: 0 }]).catch(() => null)));
+      for (const tx of txs) ((tx && tx.transaction && tx.transaction.message && tx.transaction.message.accountKeys) || []).forEach(k => { const a = typeof k === 'string' ? k : k.pubkey; if (a && a !== me) out.add(a); });
+    } catch (e) { }
+    return out;
+  }
+  async function chatSend(q) {
+    const m = q.match(/send\s+\$?([\d.]+)\s*\$?([a-z0-9]{2,12})?\s+(?:to\s+)?([1-9A-HJ-NP-Za-km-z]{32,44})/i);
+    if (!m) return say(['Say it like “send 0.05 SOL to” and the address.']);
+    if (!WAL.acct) return say(['Connect your wallet first. I check the address and run the transfer before anything is signed.', acts([['Connect wallet', 'connect']])]);
+    const me = WAL.acct.address, to = m[3], amt = parseFloat(m[1]), tsym = (m[2] || 'SOL').toUpperCase();
+    if (!(amt > 0)) return say(['How much? Say “send 0.05 SOL to” and the address.']);
+    const tok = tsym === 'SOL' ? TOK[SOL_MINT] : await resolveSym(tsym); if (!tok) return say([`I can't find a token called ${tsym}.`]);
+    say(['Checking the address against the chain and your last transactions…'], 200);
+    const f = [], [info, seen] = await Promise.all([rpc('getAccountInfo', [to, { encoding: 'jsonParsed' }]).catch(() => null), counterparties(me)]), v = info && info.value;
+    if (to === me) f.push(['warn', 'That\'s your own address']);
+    if (!v) f.push(['warn', 'A brand-new address: no SOL and no history. Check every character']);
+    else if (v.executable) f.push(['bad', 'That\'s a program, not a wallet. What you send there can be lost']);
+    else if (v.owner === TOKEN || v.owner === TOKEN22) f.push(['bad', 'That\'s a token account, not a wallet. Send to its owner instead']);
+    else if (v.owner === SYS) f.push(['ok', `A normal wallet holding ${fmt(v.lamports / 1e9, 4)} SOL`]);
+    else f.push(['warn', `An account owned by ${PROGS[v.owner] || short(v.owner)}, not a plain wallet`]);
+    if (seen.has(to)) f.push(['ok', 'You\'ve dealt with this address in your recent transactions']);
+    else { const twin = [...seen].find(a => a !== to && a.slice(0, 4) === to.slice(0, 4) && a.slice(-4) === to.slice(-4)); if (twin) f.push(['bad', `It looks like ${short(twin)}, an address you've used, but it isn't. That's address poisoning`]); }
+    const { Transaction, SystemProgram, PublicKey, TransactionInstruction, ComputeBudgetProgram } = W3, from = new PublicKey(me), dest = new PublicKey(to), tx = new Transaction();
+    tx.add(ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 20000 }));
+    if (tok.mint === SOL_MINT) tx.add(SystemProgram.transfer({ fromPubkey: from, toPubkey: dest, lamports: Math.round(amt * 1e9) }));
+    else {
+      const accs = await rpc('getTokenAccountsByOwner', [me, { mint: tok.mint }, { encoding: 'jsonParsed' }]);
+      const src = (accs.value || []).sort((a, b) => +b.account.data.parsed.info.tokenAmount.amount - +a.account.data.parsed.info.tokenAmount.amount)[0];
+      if (!src) return say([`You don't hold any ${tok.symbol}.`]);
+      const prog = new PublicKey(src.account.owner), mint = new PublicKey(tok.mint), dec = tok.decimals;
+      const [ata] = PublicKey.findProgramAddressSync([dest.toBytes(), prog.toBytes(), mint.toBytes()], new PublicKey(ATA_PROG));
+      tx.add(new TransactionInstruction({ programId: new PublicKey(ATA_PROG), keys: [{ pubkey: from, isSigner: true, isWritable: true }, { pubkey: ata, isSigner: false, isWritable: true }, { pubkey: dest, isSigner: false, isWritable: false }, { pubkey: mint, isSigner: false, isWritable: false }, { pubkey: SystemProgram.programId, isSigner: false, isWritable: false }, { pubkey: prog, isSigner: false, isWritable: false }], data: Uint8Array.of(1) }));
+      const raw = BigInt(Math.round(amt * 10 ** dec)), data = new Uint8Array(10); data[0] = 12; for (let i = 0; i < 8; i++) data[1 + i] = Number((raw >> BigInt(8 * i)) & 255n); data[9] = dec;
+      tx.add(new TransactionInstruction({ programId: prog, keys: [{ pubkey: new PublicKey(src.pubkey), isSigner: false, isWritable: true }, { pubkey: mint, isSigner: false, isWritable: false }, { pubkey: ata, isSigner: false, isWritable: true }, { pubkey: from, isSigner: true, isWritable: false }], data }));
+    }
+    tx.feePayer = from; tx.recentBlockhash = (await rpc('getLatestBlockhash', [{ commitment: 'confirmed' }])).value.blockhash;
+    const ck = await checkTx(bytesToB64(tx.serialize({ requireAllSignatures: false, verifySignatures: false })));
+    const risky = f.some(x => x[0] === 'bad'), fails = ck.sim && ck.sim.err; PENDING = fails ? null : tx;
+    const sim = ck.sim ? [ck.sim.sol != null ? `SOL ${ck.sim.sol > 0 ? '+' : ''}${fmt(ck.sim.sol, 6)}` : '', ...ck.sim.toks.map(x => `${x.delta > 0 ? '+' : '−'}${fmt(Math.abs(x.delta))} ${sym(x.mint)}`)].filter(Boolean).join(' · ') : '';
+    think(`Checked a send of ${fmt(amt)} ${tok.symbol} to ${short(to)}: ${risky ? 'red flags' : 'looks right'}.`);
+    return say([`Sending ${fmt(amt)} ${tok.symbol} to ${short(to)}. ${fails ? 'It fails when I run it, so I won\'t send it.' : risky ? 'I don\'t like this one.' : 'It checks out.'}`, flagList(f.map(([lvl, txt]) => ({ lvl, txt })), 6), sim ? `<span class="kv">Simulated: <b>${esc(sim)}</b></span>` : '', fails ? '' : acts([[risky ? 'Send anyway' : 'Sign and send', 'send', '']])].filter(Boolean));
+  }
 
   // ---------------------------------------------------------------- her chat
   const log = $('#log');
@@ -422,6 +532,12 @@
     else if (a === 'guard') { go('#guard'); guard(x); }
     else if (a === 'buy') { await setTrade(USDC_MINT, x, 25); go('#trade'); }
     else if (a === 'ask') ask(x);
+    else if (a === 'send') {
+      if (!PENDING || !WAL.acct) return; const tx = PENDING; PENDING = null; b.disabled = true;
+      try { tx.recentBlockhash = (await rpc('getLatestBlockhash', [{ commitment: 'confirmed' }])).value.blockhash; const sig = await signAndSend(tx.serialize({ requireAllSignatures: false, verifySignatures: false }));
+        say([`Sent. <a href="${solscan(sig)}" target="_blank" rel="noopener">${short(sig)} ↗</a>`]); const ok = await confirm(sig); say([ok ? 'Confirmed on chain.' : 'Sent, still confirming.']); if (MY.addr) sweep(); }
+      catch (e) { say([`Not sent: ${esc(e.message || 'cancelled')}.`]); }
+    }
   });
   document.addEventListener('click', async e => { const b = e.target.closest('#report [data-act="buy"]'); if (!b) return; await setTrade(USDC_MINT, b.dataset.mint, 25); go('#trade'); });
   async function setTrade(from, to, amount) { await loadTokens([from, to]).catch(() => { }); if (!TOK[from] || !TOK[to]) { toast('Jupiter doesn\'t know that token'); return false; } tr.from = from; tr.to = to; tIn.value = String(+(+amount).toFixed(6)); paintTok(); await requote(); return true; }
@@ -507,6 +623,7 @@
     const url = q.match(/((?:https?:\/\/)?(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?(?:\/[^\s?]*)?(?:\?[^\s]*)?)/i);
     const addr = q.match(/\b[1-9A-HJ-NP-Za-km-z]{32,44}\b/);
     if (compact.length > 160 && /^[A-Za-z0-9+/=]+$/.test(compact)) return chatTx(compact);
+    if (/^send\s/.test(lo)) return chatSend(q);
     if (/\b(buy|sell|swap|convert)\b/.test(lo) || /^trade\s/.test(lo)) return chatTrade(q);
     if (addr) return chatAddr(addr[0]);
     if (url && /[a-z]/i.test(url[1].split('.').pop())) return chatLink(url[1]);
@@ -561,7 +678,7 @@
     sweep();
     if (window.VPortrait) { try { const st = await VPortrait.streamFor('vera:' + addr); if (MY.addr !== addr) return; await new Promise(r => requestAnimationFrame(r)); MY.portrait = VPortrait.make($('#myface'), { stream: st, radius: 36, scale: 1.12, dy: .02 }); MY.portrait.build(); RM ? MY.portrait.still() : MY.portrait.boot(); } catch (e) { } }
   }
-  function mineOff() { MY.addr = null; MY.scan = null; MY.rules = null; const sec = $('#mine'); sec.classList.remove('live'); sec.hidden = true; }
+  function mineOff() { MY.addr = null; MY.scan = null; MY.rules = null; const sec = $('#mine'); sec.classList.remove('live'); sec.hidden = true; const qe = $('#qexp'); if (qe) qe.hidden = true; }
   async function typeBrief(lines) {
     const el = $('#myBrief'); el.innerHTML = ''; window.__vbusy = (window.__vbusy || 0) + 1;
     try { for (const l of lines) { const p = document.createElement('p'); el.append(p); if (RM) { p.textContent = l; continue; } for (let i = 0; i <= l.length; i += 2) { p.textContent = l.slice(0, i); await sleep(8); } p.textContent = l; await sleep(70); } }
@@ -578,6 +695,7 @@
       const rows = g.acc.filter(a => a.raw !== '0').map(a => { const t = TOK[a.mint] || {}; return { a, t, usdv: t.usdPrice != null ? a.ui * t.usdPrice : null, sc: t.raw ? scoreToken(t.raw) : null }; }).sort((x, y) => (y.usdv || 0) - (x.usdv || 0));
       const total = [solv, ...rows.map(r => r.usdv)].filter(v => v != null).reduce((a, v) => a + v, 0), n = rows.length + (g.sol > 0 ? 1 : 0);
       countTo($('#myTotal'), total, v => usd(v, 2), 1300);
+      { const qe = $('#qexp'); if (qe) { qe.hidden = false; qe.innerHTML = `<i class="dot"></i>Your bag, <b>${usd(total, 2)}</b>, sits behind one ed25519 key. So does every wallet on Solana until the upgrade lands.`; } }
       $('#mySol').textContent = `${fmt(g.sol, 4)} SOL · ${rows.length} token${rows.length === 1 ? '' : 's'} · prices from Jupiter`;
       const parts = [solv ? { k: 'SOL', v: solv } : null, ...rows.slice(0, 7).map(r => ({ k: r.t.symbol || short(r.a.mint), v: r.usdv || 0, bad: r.sc && r.sc.verdict === 'bad' }))].filter(p => p && p.v > 0);
       $('#myBar').innerHTML = total > 0 ? parts.map((p, i) => `<i class="${p.bad ? 'bad' : ''}" style="--w:${(p.v / total * 100).toFixed(2)}%;transition-delay:${i * 90}ms" title="${esc(p.k)} ${(p.v / total * 100).toFixed(1)}%"></i>`).join('') : '';
@@ -666,12 +784,12 @@
   setInterval(() => { if (pvis && !document.hidden) readPulse(); }, 8000);
 
   // ---------------------------------------------------------------- just born: the newest tokens on Solana, checked the moment they show up
-  const BORN = new Set(); let bornFirst = true;
+  const BORN = new Set(); let bornFirst = true, BORNLIST = [];
   async function loadBorn() {
     const el = $('#born'); if (!el) return;
     try {
       const arr = await jget('/tokens/v2/recent'); if (!Array.isArray(arr) || !arr.length) throw new Error('empty');
-      const list = arr.slice(0, 10);
+      const list = arr.slice(0, 10); BORNLIST = list;
       list.forEach(t => { if (!(TOK[t.id] && TOK[t.id].raw)) TOK[t.id] = fromJ(t); });
       el.innerHTML = list.map((t, i) => {
         const sc = scoreToken(t), age = t.firstPool && t.firstPool.createdAt ? (Date.now() - Date.parse(t.firstPool.createdAt)) / 1000 : null, fresh = bornFirst || !BORN.has(t.id);
@@ -727,13 +845,43 @@
   }
   setInterval(() => { if (!document.hidden || WAT.length) tickWatches(); }, 30000);
 
+  // ---------------------------------------------------------------- 08: right now. Every tile is read live; a tile that loses its source goes dark
+  const NOW = { solHist: [], vis: false };
+  const tileUp = id => { const t = $(id); if (!t) return; const c = t.closest('.tile'); c.classList.remove('dark', 'upd'); void c.offsetWidth; c.classList.add('upd'); };
+  const tileDark = id => { const t = $(id); if (t) t.closest('.tile').classList.add('dark'); };
+  async function readNow() {
+    // SOL, sampled from Jupiter while this page is open
+    try { const pr = await priceOf([SOL_MINT]), p = pr[SOL_MINT]; if (!p) throw 0; NOW.solHist.push(p.usdPrice); if (NOW.solHist.length > 60) NOW.solHist.shift();
+      countTo($('#nSol'), p.usdPrice, v => usd(v, 2), 900); const c = p.priceChange24h; $('#nSolC').innerHTML = c != null ? `<span class="${c >= 0 ? 'up' : 'dn'}">${pctTxt(c)}</span> in 24h` : '';
+      const h = NOW.solHist; if (h.length > 1) { const mn = Math.min(...h), mx = Math.max(...h), rg = (mx - mn) || mx * .001; $('#nSolS').innerHTML = `<polyline points="${h.map((v, i) => `${(i / (h.length - 1) * 200).toFixed(1)},${(36 - (v - mn) / rg * 32).toFixed(1)}`).join(' ')}"/>`; }
+      tileUp('#nSol'); } catch (e) { tileDark('#nSol'); }
+    // the chain itself
+    try { const [ep, perf] = await Promise.all([rpc('getEpochInfo'), rpc('getRecentPerformanceSamples', [3])]);
+      window.__slot = { s: ep.absoluteSlot, t: Date.now() };
+      const pr = ep.slotIndex / ep.slotsInEpoch, left = (ep.slotsInEpoch - ep.slotIndex) * .4;
+      $('#nEp').textContent = ep.epoch; $('#nEpBar').style.width = (pr * 100).toFixed(2) + '%'; $('#nEpC').textContent = `${(pr * 100).toFixed(1)}% done · ~${left > 86400 ? Math.floor(left / 86400) + 'd ' : ''}${Math.floor(left % 86400 / 3600)}h left`; tileUp('#nEp');
+      const ps = (perf || []).filter(x => x.samplePeriodSecs), tps = ps.length ? ps.reduce((a, x) => a + x.numTransactions / x.samplePeriodSecs, 0) / ps.length : null, nv = ps.length && ps[0].numNonVoteTransactions != null ? ps.reduce((a, x) => a + x.numNonVoteTransactions / x.samplePeriodSecs, 0) / ps.length : null;
+      countTo($('#nTps'), tps, v => Math.round(v).toLocaleString('en-US'), 900); $('#nTpsC').textContent = nv != null ? `${Math.round(nv).toLocaleString('en-US')} of them not votes` : 'last few minutes'; tileUp('#nTps');
+    } catch (e) { tileDark('#nEp'); tileDark('#nTps'); }
+    const fw = await feeWeather(); if (fw) { $('#nFee').innerHTML = `<i class="fw ${fw.lab}"></i>${fw.lab}`; $('#nFeeC').textContent = `${fw.p75.toLocaleString('en-US')} µ-lamports per unit, 75th percentile`; tileUp('#nFee'); } else tileDark('#nFee');
+    if (WATCH.length) { const n = { ok: 0, warn: 0, bad: 0 }; WATCH.forEach(w => n[w.sc.verdict]++); $('#nTr').textContent = WATCH.length; $('#nTrBar').innerHTML = ['ok', 'warn', 'bad'].map(k => `<i class="${k}" style="flex:${n[k] || .001}" title="${n[k]} ${VWORD[k].toLowerCase()}"></i>`).join(''); $('#nTrC').textContent = `${n.ok} clean · ${n.warn} careful · ${n.bad} risky`; tileUp('#nTr'); }
+    if (!BORNLIST.length) await loadBorn().catch(() => { });
+    if (BORNLIST.length) { const t = BORNLIST[0], age = t.firstPool && t.firstPool.createdAt ? (Date.now() - Date.parse(t.firstPool.createdAt)) / 1000 : null; $('#nBorn').textContent = t.symbol || short(t.id); $('#nBornC').textContent = `${age == null ? '' : age < 3600 ? Math.max(1, Math.round(age / 60)) + ' min old · ' : ageTxt(age / 86400) + ' old · '}scored ${scoreToken(t).s}/100`; tileUp('#nBorn'); }
+  }
+  setInterval(() => { const s = Math.floor((Date.now() - AWAKE) / 1000), a = $('#nAwake'); if (a) a.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; const d = $('#nDid'); if (d) d.textContent = `${DID} real thing${DID === 1 ? '' : 's'} done since you arrived`; const st = $('#slotTick b'), SL = window.__slot; if (st && SL) st.textContent = Math.floor(SL.s + (Date.now() - SL.t) / 400).toLocaleString('en-US'); }, 200);
+  if ('IntersectionObserver' in window && $('#now')) new IntersectionObserver(es => { NOW.vis = es[0].isIntersecting; if (NOW.vis) readNow(); }).observe($('#now'));
+  setInterval(() => { if (NOW.vis && !document.hidden) readNow(); }, 12000);
+  // keep the slot clock honest even when the tiles are off screen
+  const syncSlot = () => rpc('getSlot').then(sl => { window.__slot = { s: sl, t: Date.now() }; }).catch(() => { });
+  syncSlot(); setInterval(() => { if (!document.hidden) syncSlot(); }, 30000);
+
   // ---------------------------------------------------------------- start
   paintTok(); goBtn();
   loadTokens(POP).then(() => { paintTok(); requote(); }).catch(() => { requote(); });
   loadWatch(); setInterval(() => { if (!document.hidden) loadWatch(); }, 60000);
   paintW(); tickWatches();
   feeWeather().then(fw => { if (fw) think(`Read 150 slots on Solana's busiest pool: fees to land a swap are ${fw.lab}.`); }); setInterval(() => { if (!document.hidden) feeWeather(); }, 45000);
-  rpc('getSlot').then(sl => think(`Connected to Solana at slot ${Number(sl).toLocaleString('en-US')}.`)).catch(() => think('The Solana node didn\'t answer. I\'ll keep trying.'));
+  rpc('getSlot').then(sl => { window.__slot = { s: sl, t: Date.now() }; think(`Connected to Solana at slot ${Number(sl).toLocaleString('en-US')}.`); }).catch(() => think('The Solana node didn\'t answer. I\'ll keep trying.'));
   const hello = () => say(['I\'m Vera. Paste a coin, a link, a wallet or a transaction and I\'ll check it before you sign. Or tell me what to buy.'], 700);
   if (window.__entered) hello(); else addEventListener('vera:in', hello, { once: true });
 })();
