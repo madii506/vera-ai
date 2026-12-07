@@ -19,7 +19,7 @@
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="preload" href="/assets/newsreader.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/assets/plexmono.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/assets/vera.css?v=3">
+<link rel="stylesheet" href="/assets/vera.css?v=5">
 </head>
 <body>
 <div id="intro"><div class="grain" aria-hidden="true"></div><div class="flash"></div><button class="snd" type="button" aria-label="Sound" aria-pressed="false"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path class="w" d="M15.5 9a4.2 4.2 0 0 1 0 6M18.2 6.5a8 8 0 0 1 0 11"/><path class="x" d="M16 9.5l5 5M21 9.5l-5 5"/></svg></button><button class="skip" type="button" aria-label="Skip the intro"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M4 6l8 6-8 6zM12 6l8 6-8 6z"/></svg></button></div>
@@ -127,6 +127,7 @@
       <div class="row"><label>You get</label><div class="amt"><output id="tOut">—</output><button class="tok" id="tTo" data-sym="SOL">SOL</button></div></div>
       <div class="meta" id="tMeta"><span>Route</span><b id="tRoute">—</b><span>Price impact</span><b id="tImp">—</b><span>Max slippage</span><b><button class="slip" id="tSlip" type="button">0.5%</button></b><span>Quoted in</span><b id="tMs">—</b><span>Network fees</span><b id="tFee">—</b></div>
       <div class="pathviz" id="tPath"></div>
+      <button class="vbtn" id="tCmp" type="button">Compare venues ↓</button><div class="venues" id="tVen"></div>
       <button class="btn wide" id="tGo" data-off="1">Connect to sign</button>
       <div class="note" id="tNote"></div>
     </div>
@@ -196,9 +197,10 @@
     <h3 class="rv words">Solana's post-quantum deadline.</h3>
     <div class="count rv" id="count"><div><b id="cd">—</b><small>days</small></div><div><b id="ch">—</b><small>hours</small></div><div><b id="cm">—</b><small>minutes</small></div><div><b id="cs">—</b><small>seconds</small></div></div>
     <p class="lede rv center">The Solana Foundation set March 31, 2027 for post-quantum asset security on mainnet. Until then, every address on chain is a public key waiting for a computer big enough to read it.</p>
+    <p class="qexp" id="qexp" hidden></p>
     <div class="vs rv">
-      <div class="side bad"><small>ed25519 · every wallet today</small><b>Public key → private key</b><p>Shor's algorithm solves the curve. One large quantum computer, and the address is the key.</p><div class="bar"><i></i></div></div>
-      <div class="side good"><small>SLH-DSA · her vault</small><b>Hashes all the way down</b><p>No curve to solve. Breaking it means breaking SHA-256 itself, and quantum computers only shave it, they don't break it.</p><div class="bar"><i></i></div></div>
+      <div class="side bad"><small>ed25519 · every wallet today</small><canvas class="qviz" data-k="curve" aria-hidden="true"></canvas><b>Public key → private key</b><p>Your address is a point on this curve: your secret number of steps from a fixed starting point. Going forward is easy. Going back is the discrete log problem, which classical computers can't do and Shor's algorithm can. One large quantum computer, and the address is the key.</p><div class="bar"><i></i></div></div>
+      <div class="side good"><small>SLH-DSA · her vault</small><canvas class="qviz" data-k="tree" aria-hidden="true"></canvas><b>Hashes all the way down</b><p>A signature is a handful of one-time keys and a path of hashes up to a root everyone already knows. There are no steps to count backwards. Breaking it means breaking SHA-256 itself, and quantum computers only shave it, they don't break it.</p><div class="bar"><i></i></div></div>
     </div>
   </div>
 </section>
@@ -252,6 +254,41 @@
         <ul class="ticks"><li>Each instruction in plain words, with the program it calls</li><li>The SOL that leaves your wallet, fees included</li><li>Every token amount that moves in or out</li><li>Approvals, ownership changes and unknown programs flagged red</li><li>If the simulation fails, nothing is sent</li></ul>
         <h4 class="h4b">Her quantum key</h4><p>SLH-DSA-SHA2-128s from NIST FIPS 205: a 32-byte public key and a 7,856-byte signature built only from SHA-256. Made and checked in a background thread of your browser. The secret never leaves it.</p></div>
     </div>
+    <div class="gloss rv"><h4>Words she uses</h4><dl class="stg">
+      <div><dt>Approval</dt><dd>Permission you once gave a program or wallet to move a token out of your account later, without asking again. Old approvals are how drainers empty wallets.</dd></div>
+      <div><dt>Mint authority</dt><dd>The key that can create more of a token. While it's on, the supply can grow under you.</dd></div>
+      <div><dt>Freeze authority</dt><dd>The key that can lock your token account so you can't move or sell what's in it.</dd></div>
+      <div><dt>Liquidity</dt><dd>The money sitting in the pools you trade against. Thin liquidity means small trades move the price a lot.</dd></div>
+      <div><dt>Organic score</dt><dd>Jupiter's read on how much of a coin's trading comes from real wallets rather than bots.</dd></div>
+      <div><dt>Price impact</dt><dd>How far your own trade moves the price. She shows it before you sign.</dd></div>
+      <div><dt>Slippage</dt><dd>The most the price may move against you between the quote and the trade landing. Past it, the swap fails instead of filling badly.</dd></div>
+      <div><dt>Round trip</dt><dd>Buying $100 of a coin and selling it straight back. What's missing is what getting in and out costs you right now.</dd></div>
+      <div><dt>Simulation</dt><dd>Running a transaction against the chain without sending it, to see exactly what would change.</dd></div>
+      <div><dt>Rent</dt><dd>SOL locked in every token account to keep it open. Close the empty ones and it comes back to you.</dd></div>
+      <div><dt>Address poisoning</dt><dd>A scammer sends you dust from an address that starts and ends like one you use, hoping you copy it next time.</dd></div>
+      <div><dt>Token-2022</dt><dd>Solana's newer token program. Its extensions can add transfer fees, hooks, or a permanent delegate who can take tokens back.</dd></div>
+      <div><dt>ed25519</dt><dd>The signature every Solana wallet uses today. Safe against normal computers, broken by a large enough quantum one.</dd></div>
+      <div><dt>SLH-DSA</dt><dd>A signature built only from hash functions, standardised by NIST as FIPS 205. Quantum computers don't break it.</dd></div>
+    </dl></div>
+  </div>
+</section>
+
+<section class="band dim" id="now">
+  <div class="bignum" aria-hidden="true">08</div>
+  <div class="wrap">
+    <div class="eyebrow rv">08 — Right now</div>
+    <h3 class="rv words">The chain, this second.</h3>
+    <p class="lede rv">Everything here is read while you look at it, and refreshes on its own. Nothing is cached from yesterday and nothing is made up: if a source stops answering, its tile goes dark until it comes back.</p>
+    <div class="tiles stg" id="tiles">
+      <div class="tile"><small>SOL on Jupiter</small><b id="nSol">—</b><em id="nSolC"></em><svg class="tsp" viewBox="0 0 200 40" preserveAspectRatio="none" id="nSolS"></svg></div>
+      <div class="tile"><small>Transactions a second</small><b id="nTps">—</b><em id="nTpsC"></em></div>
+      <div class="tile"><small>Epoch</small><b id="nEp">—</b><div class="eprog"><i id="nEpBar"></i></div><em id="nEpC"></em></div>
+      <div class="tile"><small>Fees to land a swap</small><b id="nFee">—</b><em id="nFeeC"></em></div>
+      <div class="tile"><small>Trending, scored</small><b id="nTr">—</b><div class="tbar" id="nTrBar"></div><em id="nTrC"></em></div>
+      <div class="tile"><small>Newest coin on Solana</small><b id="nBorn">—</b><em id="nBornC"></em></div>
+      <div class="tile"><small>She's been awake</small><b id="nAwake">0:00</b><em id="nDid"></em></div>
+      <div class="tile"><small>Q-Day</small><b><span id="nQd">—</span> days</b><em>until Solana's post-quantum deadline</em></div>
+    </div>
   </div>
 </section>
 
@@ -265,11 +302,13 @@
 
 <div id="wpick" hidden><div class="box"><h4>Connect a wallet <button data-close aria-label="Close">×</button></h4><div id="wpList"></div></div></div>
 <div id="toast" role="status" aria-live="polite"></div>
+<div id="slotTick" aria-hidden="true"><i class="dot"></i>SLOT <b>—</b></div>
 <script src="/assets/web3.min.js"></script>
 <script src="/assets/core.js?v=2"></script>
-<script src="/assets/fx.js?v=3"></script>
-<script src="/assets/portrait.js?v=2"></script>
-<script src="/assets/home.js?v=4"></script>
+<script src="/assets/fx.js?v=4"></script>
+<script src="/assets/portrait.js?v=3"></script>
+<script src="/assets/home.js?v=6"></script>
+<script src="/assets/qviz.js?v=1"></script>
 <script type="module" src="/assets/vault.js?v=2"></script>
 <script type="module" src="/assets/intro3d.js?v=3"></script>
 </body>
