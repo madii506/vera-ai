@@ -1,0 +1,5 @@
+{
+  "name": "vera",
+  "private": true,
+  "engines": { "node": "22.x" }
+}

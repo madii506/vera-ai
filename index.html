@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en" class="intro-on">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>VERA</title>
+<meta name="description" content="Ask Vera. She trades while you sleep, checks every coin, link and transaction before you sign, and guards your wallet. The first quantum-proof AI protection.">
+<meta name="theme-color" content="#000000">
+<meta property="og:type" content="website">
+<meta property="og:title" content="VERA">
+<meta property="og:description" content="Ask Vera. She handles the rest. The first quantum-proof AI protection.">
+<meta property="og:image" content="/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="icon" href="/favicon-64.png" sizes="64x64" type="image/png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="preload" href="/assets/newsreader.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/assets/plexmono.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/assets/vera.css?v=1">
+</head>
+<body>
+<div id="intro" aria-hidden="true"><div class="flash"></div><button class="skip" type="button">Skip</button></div>
+<canvas id="rain" aria-hidden="true"></canvas>
+<div id="cring" aria-hidden="true"></div>
+
+<nav class="nav" id="nav" aria-label="Sections">
+  <a class="lk" href="#talk" data-s="talk">Talk</a>
+  <a class="lk" href="#trade" data-s="trade">Trade</a>
+  <a class="lk" href="#check" data-s="check">Check</a>
+  <a class="lk" href="#guard" data-s="guard">Guard</a>
+  <a class="lk" href="#vault" data-s="vault">Vault</a>
+  <a class="lk" href="#qday" data-s="qday">Q-Day</a>
+  <button class="btn sm" data-connect data-label="Connect"><span class="wlbl">Connect</span></button>
+  <span class="prog" aria-hidden="true"><b id="prog"></b></span>
+</nav>
+
+<main>
+<header class="hero" id="talk">
+  <div class="face"><canvas id="portrait" aria-label="Vera, drawn in hash characters"></canvas><div class="scanline"></div></div>
+  <div class="copy">
+    <div class="kick"><i class="dot"></i><span data-decode>THE FIRST QUANTUM-PROOF AI PROTECTION</span></div>
+    <h1><span class="ln"><span>Ask Vera.</span></span></h1>
+    <h2><span class="ln"><span>She handles the rest.</span></span></h2>
+    <div class="chat" id="chat">
+      <div class="log" id="log" aria-live="polite"></div>
+      <form class="ask" id="askf" autocomplete="off">
+        <input id="ask" placeholder="Tell her anything. A coin, a link, a wallet, a trade…" maxlength="1600">
+        <button class="send" type="submit" aria-label="Send">↵</button>
+      </form>
+      <div class="chips" id="chips">
+        <button data-q="check JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN">check a coin</button>
+        <button data-q="scan my wallet">scan my wallet</button>
+        <button data-q="buy $25 of SOL with USDC">buy $25 of SOL</button>
+        <button data-q="is https://jup-ag.claim-rewards.xyz safe?">is this link safe?</button>
+        <button data-q="what is Q-Day?">what is Q-Day?</button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<section class="watch" id="watch" aria-label="What Vera is watching">
+  <div class="wh"><i class="dot"></i><span>SHE'S WATCHING</span><em id="wstat">Jupiter · top trending, 5m</em></div>
+  <div class="wtrack"><div class="wrow" id="wrow"></div></div>
+</section>
+
+<section class="band" id="trade">
+  <div class="bignum" aria-hidden="true">01</div>
+  <div class="wrap two">
+    <div>
+      <div class="eyebrow rv">01 — She trades</div>
+      <h3 class="rv words">Say it. She finds the route.</h3>
+      <p class="lede rv">Tell her what to buy and with what. She asks Jupiter for the best route right now, shows you the price impact and every pool on the way, and builds the swap. You sign it. Nothing moves without you.</p>
+      <ul class="ticks rv"><li>Live quotes, refreshed every 15 seconds</li><li>Routes across every Solana DEX Jupiter knows</li><li>Max slippage you set, never hidden</li></ul>
+    </div>
+    <div class="card trade rv" id="tradeCard">
+      <div class="row"><label>You pay</label><div class="amt"><input id="tIn" value="25" inputmode="decimal"><button class="tok" id="tFrom" data-sym="USDC">USDC</button></div></div>
+      <button class="flip" id="tFlip" aria-label="Flip">⇅</button>
+      <div class="row"><label>You get</label><div class="amt"><output id="tOut">—</output><button class="tok" id="tTo" data-sym="SOL">SOL</button></div></div>
+      <div class="meta" id="tMeta"><span>Route</span><b id="tRoute">—</b><span>Price impact</span><b id="tImp">—</b><span>Max slippage</span><b><button class="slip" id="tSlip" type="button">0.5%</button></b><span>Quoted in</span><b id="tMs">—</b></div>
+      <div class="pathviz" id="tPath"></div>
+      <button class="btn wide" id="tGo" data-off="1">Connect to sign</button>
+      <div class="note" id="tNote"></div>
+    </div>
+  </div>
+</section>
+
+<section class="band dim" id="check">
+  <div class="bignum" aria-hidden="true">02</div>
+  <div class="wrap">
+    <div class="eyebrow rv">02 — She checks</div>
+    <h3 class="rv words">Before you buy it, click it or sign it.</h3>
+    <div class="tabs rv" id="ctabs"><button class="on" data-t="coin">A coin</button><button data-t="link">A link</button><button data-t="tx">A transaction</button></div>
+    <div class="checkbox rv">
+      <form id="cform" class="cin"><input id="cq" placeholder="Paste a token address" autocomplete="off"><button class="btn" type="submit">Check</button></form>
+      <div class="report" id="report"><div class="empty">Paste a token address, a link or a transaction. She reads the chain, not the hype.</div></div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="guard">
+  <div class="bignum" aria-hidden="true">03</div>
+  <div class="wrap two">
+    <div>
+      <div class="eyebrow rv">03 — She guards</div>
+      <h3 class="rv words">Your wallet, swept for traps.</h3>
+      <p class="lede rv">Old approvals still let other programs move your tokens. Airdrops with a link in the name are bait. Empty token accounts hold rent that is yours. She finds all of it, then builds one transaction that revokes the approvals and takes your rent back.</p>
+      <form class="cin rv" id="gform"><input id="gq" placeholder="Wallet address, or connect yours" autocomplete="off"><button class="btn" type="submit">Scan</button></form>
+    </div>
+    <div class="card guard rv" id="guardCard">
+      <div class="gstats"><div><small>Approvals</small><b id="gA">—</b></div><div><small>Freezable</small><b id="gF">—</b></div><div><small>Bait tokens</small><b id="gB">—</b></div><div><small>Rent to reclaim</small><b id="gR">—</b></div></div>
+      <div class="glist" id="glist"><div class="empty">Scan any address read-only. Connect to fix what she finds.</div></div>
+      <button class="btn wide" id="gFix" disabled>Fix it in one transaction</button>
+    </div>
+  </div>
+</section>
+
+<section class="band dim" id="vault">
+  <div class="bignum" aria-hidden="true">04</div>
+  <div class="wrap two">
+    <div>
+      <div class="eyebrow rv">04 — The vault</div>
+      <h3 class="rv words">A key no quantum computer can fake.</h3>
+      <p class="lede rv">Every Solana wallet signs with ed25519. A big enough quantum computer turns your public address back into your private key. Her vault answers to a different key: SLH-DSA, a signature made only of hashes, standardised by NIST as FIPS 205. Shor's algorithm has nothing to attack.</p>
+      <p class="lede rv">Make one below. It is generated and signed in this tab, nothing leaves it.</p>
+    </div>
+    <div class="card pq rv" id="pqCard">
+      <div class="pqh"><span id="pqState">No key yet</span><em id="pqT"></em></div>
+      <div class="pqgrid" id="pqGrid"></div>
+      <div class="pqk"><small>Public key</small><code id="pqPub">—</code></div>
+      <div class="pqk"><small>Signature</small><code id="pqSig">—</code></div>
+      <div class="pqbtns"><button class="btn" id="pqGen">Make my quantum key</button><button class="btn ghost" id="pqSign" disabled>Sign a withdrawal</button><button class="btn ghost" id="pqForge" disabled>Try to forge it</button></div>
+      <p class="pqnote">Vault deposits aren't open yet. The key is real.</p>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="qday">
+  <div class="bignum" aria-hidden="true">05</div>
+  <div class="wrap">
+    <div class="eyebrow rv">05 — Q-Day</div>
+    <h3 class="rv words">Solana's post-quantum deadline.</h3>
+    <div class="count rv" id="count"><div><b id="cd">—</b><small>days</small></div><div><b id="ch">—</b><small>hours</small></div><div><b id="cm">—</b><small>minutes</small></div><div><b id="cs">—</b><small>seconds</small></div></div>
+    <p class="lede rv center">The Solana Foundation set March 31, 2027 for post-quantum asset security on mainnet. Until then, every address on chain is a public key waiting for a computer big enough to read it.</p>
+    <div class="vs rv">
+      <div class="side bad"><small>ed25519 · every wallet today</small><b>Public key → private key</b><p>Shor's algorithm solves the curve. One large quantum computer, and the address is the key.</p><div class="bar"><i></i></div></div>
+      <div class="side good"><small>SLH-DSA · her vault</small><b>Hashes all the way down</b><p>No curve to solve. Breaking it means breaking SHA-256 itself, and quantum computers only shave it, they don't break it.</p><div class="bar"><i></i></div></div>
+    </div>
+  </div>
+</section>
+
+<section class="band dim" id="rules">
+  <div class="bignum" aria-hidden="true">06</div>
+  <div class="wrap">
+    <div class="eyebrow rv">06 — Her rules</div>
+    <h3 class="rv words">She never holds anything.</h3>
+    <div class="rgrid stg">
+      <div class="r"><b>Your keys stay yours</b><p>She builds transactions. Your wallet signs them. She never sees a private key or a seed phrase.</p></div>
+      <div class="r"><b>Every move is shown first</b><p>Route, price impact, accounts touched and SOL that leaves your wallet, before you sign.</p></div>
+      <div class="r"><b>Real data only</b><p>Prices, routes and token data from Jupiter, balances from a Solana node. If a source is down, she says so.</p></div>
+      <div class="r"><b>No account</b><p>No email, no password, no sign-up. Your wallet is the account.</p></div>
+      <div class="r"><b>No tracking</b><p>No cookies, no analytics. The page talks to Jupiter and to its own servers, nothing else.</p></div>
+      <div class="r"><b>Not advice</b><p>She tells you what the chain says. What you do with it is yours. Prices move and you can lose money.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="end">
+  <canvas id="endface" aria-hidden="true"></canvas>
+  <h3 class="rv"><span>Ask Vera.</span><em>She handles the rest.</em></h3>
+  <a class="btn rv" href="#talk">Talk to her <span class="arw">→</span></a>
+  <div class="pulse rv" id="pulse" aria-live="off"></div>
+</section>
+</main>
+
+<div id="wpick" hidden><div class="box"><h4>Connect a wallet <button data-close aria-label="Close">×</button></h4><div id="wpList"></div></div></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="/assets/web3.min.js"></script>
+<script src="/assets/core.js?v=1"></script>
+<script src="/assets/fx.js?v=1"></script>
+<script src="/assets/portrait.js?v=1"></script>
+<script src="/assets/home.js?v=1"></script>
+<script type="module" src="/assets/vault.js?v=1"></script>
+<script type="module" src="/assets/intro3d.js?v=1"></script>
+</body>
+</html>
