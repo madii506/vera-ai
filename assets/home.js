@@ -689,12 +689,13 @@
 
   // ---------------------------------------------------------------- network fees right now, from the last 150 slots
   async function feeWeather() {
+    // what transactions touching the busiest pool (Raydium SOL-USDC) paid to land, over the last 150 slots
     try {
-      const r = await rpc('getRecentPrioritizationFees', [[]]);
-      const f = (r || []).map(x => x.prioritizationFee).filter(x => x > 0).sort((a, b) => a - b), med = f.length ? f[Math.floor(f.length / 2)] : 0;
-      const lab = med < 50000 ? 'calm' : med < 500000 ? 'busy' : 'heavy', sol = med * 200000 / 1e6 / 1e9;
-      $('#tFee').innerHTML = `<i class="fw ${lab}"></i>${lab} · ~${fmt(sol, 6)} SOL`;
-      return { lab, med };
+      const r = await rpc('getRecentPrioritizationFees', [['58oQChx4yWmvKdwLLZzBi4ChoCc2fqCUWBkwMihLYQo2']]);
+      const f = (r || []).map(x => x.prioritizationFee).filter(x => x > 0).sort((a, b) => a - b); if (!f.length) throw new Error('no fees');
+      const p75 = f[Math.floor(f.length * .75)], lab = p75 < 20000 ? 'calm' : p75 < 200000 ? 'busy' : 'heavy', sol = p75 * 200000 / 1e6 / 1e9;
+      $('#tFee').innerHTML = `<i class="fw ${lab}"></i>${lab} · ~${sol < .000001 ? '<0.000001' : fmt(sol, 6)} SOL`;
+      return { lab, p75 };
     } catch (e) { $('#tFee').textContent = '—'; return null; }
   }
   // ---------------------------------------------------------------- coins she watches for you, while this tab is open
@@ -731,7 +732,7 @@
   loadTokens(POP).then(() => { paintTok(); requote(); }).catch(() => { requote(); });
   loadWatch(); setInterval(() => { if (!document.hidden) loadWatch(); }, 60000);
   paintW(); tickWatches();
-  feeWeather().then(fw => { if (fw) think(`Read the last 150 Solana slots: fees are ${fw.lab}.`); }); setInterval(() => { if (!document.hidden) feeWeather(); }, 45000);
+  feeWeather().then(fw => { if (fw) think(`Read 150 slots on Solana's busiest pool: fees to land a swap are ${fw.lab}.`); }); setInterval(() => { if (!document.hidden) feeWeather(); }, 45000);
   rpc('getSlot').then(sl => think(`Connected to Solana at slot ${Number(sl).toLocaleString('en-US')}.`)).catch(() => think('The Solana node didn\'t answer. I\'ll keep trying.'));
   const hello = () => say(['I\'m Vera. Paste a coin, a link, a wallet or a transaction and I\'ll check it before you sign. Or tell me what to buy.'], 700);
   if (window.__entered) hello(); else addEventListener('vera:in', hello, { once: true });
