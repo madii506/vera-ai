@@ -12,9 +12,14 @@
     try { await document.fonts.load('400 14px PM'); } catch (e) { }
   })();
 
+  async function streamFor(seed) {
+    await load; const need = G.cols * G.rows + 64; let d = new TextEncoder().encode(seed), out = '';
+    while (out.length < need) { d = new Uint8Array(await crypto.subtle.digest('SHA-256', d)); out += Array.from(d, b => b.toString(16).padStart(2, '0')).join(''); }
+    return out;
+  }
   const PRI = { a: 4, e: 3, h: 2, s: 1, '.': 0 };
   function Portrait(cv, o = {}) {
-    const x = cv.getContext('2d'); const dim = o.dim || 1;
+    const x = cv.getContext('2d'); const dim = o.dim || 1, SS = o.stream || S;
     let W = 0, Hh = 0, dpr = 1, cells = [], cw = 0, ch = 0, ox = 0, oy = 0, atlas = null, tw = 0, th = 0, step = 1;
     let mx = -1e4, my = -1e4, vis = true, run = false, t0 = 0, booted = !!o.noBoot, last = 0, glitchRow = -1, glitchUntil = 0, nextGlitch = 3000;
     const LV = 14;
@@ -43,7 +48,7 @@
         if (t === '.' || !v) continue;
         const px = ox + cc / step * cw, py = oy + rr / step * ch;
         const base = t === 'a' ? LV : Math.min(LV - 1, Math.round((v / 9) * (LV - 1) * (t === 's' ? 1.3 : 1)));
-        cells.push({ px, py, row: rr, base, a: t === 'a', k: (rr * cols + cc) % (S.length - 1), rt: (py - oy) / (size) * .9 + Math.random() * .55, hot: 0 });
+        cells.push({ px, py, row: rr, base, a: t === 'a', k: (rr * cols + cc) % (SS.length - 1), rt: (py - oy) / (size) * .9 + Math.random() * .55, hot: 0 });
       }
       return true;
     }
@@ -60,15 +65,15 @@
         const c = cells[i]; let lv = c.base, k;
         if (!booted) {
           const p = t - c.rt; if (p < 0) continue;
-          if (p < .22) { lv = LV - 1; c.k = (c.k + 7) % (S.length - 1); }
+          if (p < .22) { lv = LV - 1; c.k = (c.k + 7) % (SS.length - 1); }
         }
-        if (Math.random() < .018) c.k = (c.k + 31) % (S.length - 1);
+        if (Math.random() < .018) c.k = (c.k + 31) % (SS.length - 1);
         const dx = c.px - mx, dy = c.py - my, d2 = dx * dx + dy * dy;
-        if (d2 < R2) { c.hot = 1; c.k = (c.k + 3) % (S.length - 1); }
+        if (d2 < R2) { c.hot = 1; c.k = (c.k + 3) % (SS.length - 1); }
         if (c.hot > 0) { lv = Math.min(LV - 1, lv + Math.round(c.hot * 6)); c.hot -= .06; }
         if (Math.abs(c.py - scan) < ch * 1.2 && !c.a) { lv = Math.min(LV - 1, lv + 4); }
         if (c.a) lv = LV;
-        k = HX.indexOf(S[c.k]);
+        k = HX.indexOf(SS[c.k]);
         let px = c.px; if (gOn && Math.abs(c.row - glitchRow) < 3 * step) px += gShift;
         x.drawImage(atlas, k * tw, lv * th, tw, th, Math.round(px * dpr), Math.round(c.py * dpr), tw, th);
       }
@@ -82,7 +87,7 @@
     if ('IntersectionObserver' in window) new IntersectionObserver(es => { vis = es[0].isIntersecting; vis ? start() : stop(); }).observe(cv);
     document.addEventListener('visibilitychange', () => document.hidden ? stop() : start());
     let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { if (build()) { if (RM) still(); } }, 160); });
-    function still() { x.clearRect(0, 0, cv.width, cv.height); for (const c of cells) x.drawImage(atlas, HX.indexOf(S[c.k]) * tw, c.base * th, tw, th, Math.round(c.px * dpr), Math.round(c.py * dpr), tw, th); }
+    function still() { x.clearRect(0, 0, cv.width, cv.height); for (const c of cells) x.drawImage(atlas, HX.indexOf(SS[c.k]) * tw, c.base * th, tw, th, Math.round(c.px * dpr), Math.round(c.py * dpr), tw, th); }
     return { build, boot, still, get cells() { return cells.length; } };
   }
 
@@ -96,4 +101,5 @@
     if (window.__entered) go(); else addEventListener('vera:in', go, { once: true });
     window.__portrait = { hero: P, end: E };
   }).catch(() => { if (hero) hero.closest('.face').classList.add('off'); });
+  window.VPortrait = { ready: load, streamFor, make: (cv, o) => Portrait(cv, o) };
 })();

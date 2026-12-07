@@ -1,5 +1,7 @@
 // VERA intro, first person: she walks a dark hall of laptops that wake as she passes, sits at her own PC at the far end and dives into its screen.
+import { makeScore } from './score.js?v=2';
 let T;   // three.js loads only when the intro actually plays
+let score = null, ended = false;
 
 const host = document.getElementById('intro');
 const RM = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -8,6 +10,7 @@ let seen = false; try { seen = sessionStorage.getItem('vera:intro') === '1'; } c
 let finished = false;
 function done() {
   if (finished) return; finished = true;
+  if (score && !ended) score.stop();
   try { sessionStorage.setItem('vera:intro', '1'); } catch (e) { }
   document.documentElement.classList.remove('intro-on');
   if (host) { host.classList.add('gone'); setTimeout(() => host.remove(), 1100); }
@@ -146,7 +149,7 @@ async function start() {
   const WALK = 8.4, SIT = 1.5, DIVE = 1.3, END = WALK + SIT + DIVE;
   const zStart = Z0 - 1, zEnd = ZV + 2.2, sitPos = new T.Vector3(0, 1.2, ZV + 1.05);
   const flash = host.querySelector('.flash');
-  const t0 = performance.now(); let lastTex = 0, glitch = false;
+  let t0 = performance.now(), waiting = true, lastTex = 0, glitch = false;
   const look = new T.Vector3(), p = new T.Vector3(), tgt = new T.Vector3(), col = new T.Color();
   function render(now) {
     const t = (now - t0) / 1000;
@@ -180,15 +183,27 @@ async function start() {
     pools.instanceColor.needsUpdate = true;
     if (now - lastTex > 130) { lastTex = now; scr.hex.draw(); scr.ask.draw(); }
     // lights buzz and stutter
-    for (const L of lamps) { const near = Math.abs(L.z - p.z) < 14; L.l.intensity = L.base * (Math.random() < (near ? 0.035 : 0.01) ? 0.15 : 1) * (0.92 + Math.random() * 0.08); }
+    for (const L of lamps) { const near = Math.abs(L.z - p.z) < 14, drop = Math.random() < (near ? 0.035 : 0.01); L.l.intensity = L.base * (drop ? 0.15 : 1) * (0.92 + Math.random() * 0.08); if (drop && near && score && !waiting) score.flicker(); }
     // her screen boots as she sits
     const on = C((t - WALK + 0.6) / 1.2); drawV(on, t); vglow.intensity = 0.6 + on * 3.2;
     if (t > END - 0.25 && flash) flash.classList.add('on');
     R.render(S, cam);
+    if (t > END - 0.3) ended = true;
     if (t > END + 0.35) done();
   }
-  const frame = now => { if (finished) return; requestAnimationFrame(frame); if (!window.__introHold) render(now); };
+  const frame = now => { if (finished) return; requestAnimationFrame(frame); if (window.__intro) window.__intro.alive = performance.now(); if (!window.__introHold) render(waiting ? t0 : now); };
   requestAnimationFrame(frame);
+  // the door: one press starts the walk and her score (browsers only play sound after a press)
+  const gate = host.querySelector('.gate'), enterB = host.querySelector('.enter'), snd = host.querySelector('.snd');
+  host.classList.add('hold');
+  const go = withSound => {
+    if (!waiting) return; waiting = false; t0 = performance.now();
+    if (gate) gate.classList.add('go');
+    if (withSound) { try { score = makeScore({ WALK, SIT, DIVE }); if (score) score.begin(); } catch (e) { score = null; } }
+    if (snd && score) { snd.hidden = false; snd.onclick = () => { const m = snd.getAttribute('aria-pressed') === 'true'; snd.setAttribute('aria-pressed', String(!m)); snd.textContent = m ? 'Sound off' : 'Sound on'; score.setMuted(m); }; }
+  };
+  if (gate && enterB) { gate.hidden = false; requestAnimationFrame(() => gate.classList.add('in')); enterB.addEventListener('click', () => go(true)); const q = host.querySelector('.quiet'); if (q) q.addEventListener('click', () => go(false)); setTimeout(() => { try { enterB.focus({ preventScroll: true }); } catch (e) { } }, 300); }
+  else go(false);
   // a fixed clock for filming: __intro.step(seconds) renders that exact moment
-  window.__intro = { ready: true, t0, step: s => { window.__introHold = true; host.classList.add('hold'); if (!finished) render(t0 + s * 1000); } };
+  window.__intro = { ready: true, get t0() { return t0; }, get waiting() { return waiting; }, step: s => { window.__introHold = true; if (waiting) go(false); if (!finished) render(t0 + s * 1000); } };
 }

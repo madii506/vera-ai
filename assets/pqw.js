@@ -3,10 +3,10 @@
 import { slh_dsa_sha2_128s as S } from './pq.js';
 let keys = null;
 onmessage = e => {
-  const { id, op, msg, sig } = e.data;
+  const { id, op, msg, sig, seed } = e.data;
   try {
     const t0 = performance.now(); let out = {};
-    if (op === 'keygen') { keys = S.keygen(); out = { publicKey: keys.publicKey }; }
+    if (op === 'keygen') { keys = seed ? S.keygen(seed) : S.keygen(); out = { publicKey: keys.publicKey }; }
     else if (op === 'sign') { if (!keys) throw new Error('no key yet'); out = { sig: S.sign(msg, keys.secretKey) }; }
     else if (op === 'verify') { if (!keys) throw new Error('no key yet'); out = { valid: S.verify(sig, msg, keys.publicKey) }; }
     postMessage({ id, ok: true, ms: performance.now() - t0, ...out });

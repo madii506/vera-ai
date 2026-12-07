@@ -8,13 +8,13 @@ if (el.gen) init();
 
 function init() {
   let seq = 0; const pend = new Map(); let worker = null, local = null;
-  try { worker = new Worker(new URL('./pqw.js', import.meta.url), { type: 'module' }); worker.onmessage = e => { const p = pend.get(e.data.id); if (p) { pend.delete(e.data.id); e.data.ok ? p.res(e.data) : p.rej(new Error(e.data.error)); } }; worker.onerror = () => { worker = null; }; } catch (e) { worker = null; }
+  try { worker = new Worker(new URL('./pqw.js?v=2', import.meta.url), { type: 'module' }); worker.onmessage = e => { const p = pend.get(e.data.id); if (p) { pend.delete(e.data.id); e.data.ok ? p.res(e.data) : p.rej(new Error(e.data.error)); } }; worker.onerror = () => { worker = null; }; } catch (e) { worker = null; }
   async function call(op, data = {}) {
     if (worker) return new Promise((res, rej) => { const id = ++seq; pend.set(id, { res, rej }); worker.postMessage({ id, op, ...data }); setTimeout(() => { if (pend.has(id)) { pend.delete(id); rej(new Error('timed out')); } }, 60000); });
     if (!local) { const m = await import('./pq.js'); local = { S: m.slh_dsa_sha2_128s, keys: null }; }
     await new Promise(r => setTimeout(r, 30));
     const t0 = performance.now();
-    if (op === 'keygen') { local.keys = local.S.keygen(); return { ms: performance.now() - t0, publicKey: local.keys.publicKey }; }
+    if (op === 'keygen') { local.keys = data.seed ? local.S.keygen(data.seed) : local.S.keygen(); return { ms: performance.now() - t0, publicKey: local.keys.publicKey }; }
     if (op === 'sign') return { ms: performance.now() - t0, sig: local.S.sign(data.msg, local.keys.secretKey) };
     return { ms: performance.now() - t0, valid: local.S.verify(data.sig, data.msg, local.keys.publicKey) };
   }
@@ -46,6 +46,17 @@ function init() {
       settle(h.repeat(64)); state('Key ready', `made in ${ms(r.ms)}`, 'ok');
       el.sign.disabled = false; el.gen.textContent = 'Make a new key'; sig = null; el.sig.textContent = '—'; $('#pqMsg').textContent = '—';
     } catch (e) { streaming = false; state('This browser couldn\'t make the key', e.message, 'bad'); }
+    el.gen.disabled = false;
+  });
+  addEventListener('vera:pqseed', async e => {
+    el.gen.disabled = el.sign.disabled = el.forge.disabled = true; state('Deriving your key from your wallet…'); stream();
+    try {
+      const r = await call('keygen', { seed: e.detail.seed }); const h = hex(r.publicKey);
+      el.pub.textContent = h; if (window.decode) window.decode(el.pub, 700); settle(h.repeat(64));
+      state('Your wallet\'s key is ready', `same wallet, same key · made in ${ms(r.ms)}`, 'ok');
+      el.sign.disabled = false; el.gen.textContent = 'Make a random key'; sig = null; el.sig.textContent = '—'; $('#pqMsg').textContent = '—';
+      dispatchEvent(new CustomEvent('vera:pqkey', { detail: { pub: h, ms: r.ms } }));
+    } catch (er) { streaming = false; state('Couldn\'t derive the key', er.message, 'bad'); dispatchEvent(new CustomEvent('vera:pqkey', { detail: { error: er.message } })); }
     el.gen.disabled = false;
   });
   el.sign.addEventListener('click', async () => {

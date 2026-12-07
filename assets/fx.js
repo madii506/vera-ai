@@ -8,22 +8,38 @@
   let entered = false;
   function enter() {
     if (entered) return; entered = true;
+    const fromIntro = !!(window.__intro && window.__intro.ready);
     H.classList.remove('intro-on');
     const i = $('#intro'); if (i && !i.classList.contains('gone')) { i.classList.add('gone'); setTimeout(() => i.remove(), 1100); }
     document.body.classList.add('entered');
     $$('[data-decode]').forEach((el, k) => setTimeout(() => decode(el, 1300), 250 + k * 140));
     window.__entered = true;
     dispatchEvent(new Event('vera:in'));
+    if (fromIntro && !RM) bootLog();
+  }
+  // she wakes up: every line is a real check, timed in this tab
+  async function bootLog() {
+    const el = document.createElement('div'); el.className = 'bootlog'; el.setAttribute('aria-hidden', 'true'); document.body.append(el);
+    const line = (a, b) => { const d = document.createElement('div'); d.innerHTML = `<span>${a}</span><i></i><b>${b}</b>`; el.append(d); return d; };
+    const time = async f => { const t0 = performance.now(); try { const r = await f(); return [Math.round(performance.now() - t0), r]; } catch (e) { return [null, null]; } };
+    line('vera', 'awake');
+    const j = line('jupiter', '…'), r = line('solana', '…'), q = line('quantum key', '…');
+    const [jt] = await time(() => jget('/price/v3?ids=So11111111111111111111111111111111111111112'));
+    j.querySelector('b').textContent = jt != null ? jt + ' ms' : 'no answer';
+    const [rt, slot] = await time(() => rpc('getSlot'));
+    r.querySelector('b').textContent = rt != null ? `${rt} ms · slot ${Number(slot).toLocaleString('en-US')}` : 'no answer';
+    q.querySelector('b').textContent = typeof Worker !== 'undefined' && window.isSecureContext ? 'SLH-DSA ready' : 'unavailable here';
+    await sleep(900); el.classList.add('out'); setTimeout(() => el.remove(), 900);
   }
   addEventListener('vera:enter', enter);
   let seen = false; try { seen = sessionStorage.getItem('vera:intro') === '1'; } catch (e) { }
   const force = /[?&]intro\b/.test(location.search);
-  const backstop = () => { if (entered) return; if (window.__introHold) return setTimeout(backstop, 1000); enter(); };
+  const backstop = () => { if (entered) return; const I = window.__intro; if (window.__introHold || (I && (I.waiting || (I.alive && performance.now() - I.alive < 2500)))) return setTimeout(backstop, 1000); enter(); };
   setTimeout(backstop, (seen && !force) || RM || !$('#intro') ? 2500 : 17000);
   const skip = $('#intro .skip');
   const doSkip = () => { if (entered) return; if (window.__introDone) window.__introDone(); else { try { sessionStorage.setItem('vera:intro', '1'); } catch (e) { } enter(); } };
   if (skip) skip.addEventListener('click', doSkip);
-  addEventListener('keydown', e => { if (!entered && (e.key === 'Escape' || e.key === 'Enter')) doSkip(); });
+  addEventListener('keydown', e => { if (!entered && e.key === 'Escape') doSkip(); });
 
   // ---------------------------------------------------------------- text that resolves out of hex noise
   function decode(el, ms = 900) {
@@ -55,6 +71,8 @@
     const mk = init => ({ y: init ? Math.random() * Hh : -Math.random() * Hh * .6, v: 22 + Math.random() * 70, len: 5 + rnd(16), ch: Array.from({ length: 22 }, () => HX[rnd(16)]), on: Math.random() < .4, mint: Math.random() < .06 });
     const size = () => { W = innerWidth; Hh = innerHeight; rain.width = W * dpr; rain.height = Hh * dpr; x.setTransform(dpr, 0, 0, dpr, 0, 0); fs = W < 760 ? 11 : 13; lh = fs * 1.25; cols = Math.ceil(W / (fs * 1.5)); drops = Array.from({ length: cols }, () => mk(true)); x.font = `${fs}px PM, monospace`; x.textBaseline = 'top'; };
     size(); addEventListener('resize', size);
+    const trail = []; let lt = 0;
+    if (fine) addEventListener('pointermove', e => { const n = performance.now(); if (n - lt < 28) return; lt = n; trail.push({ x: e.clientX + (Math.random() - .5) * 8, y: e.clientY + (Math.random() - .5) * 8, ch: HX[rnd(16)], life: 1, vy: .3 + Math.random() * .7, m: Math.random() < .25 }); if (trail.length > 60) trail.shift(); }, { passive: true });
     document.addEventListener('visibilitychange', () => { run = !document.hidden; if (run) requestAnimationFrame(loop); });
     function loop(now) {
       if (!run) return; requestAnimationFrame(loop);
@@ -72,6 +90,7 @@
         }
         if (d.y - d.len * lh > Hh) Object.assign(d, mk(false), { on: Math.random() < .55 });
       }
+      for (let i = trail.length - 1; i >= 0; i--) { const p = trail[i]; p.life -= .045; p.y += p.vy; if (p.life <= 0) { trail.splice(i, 1); continue; } if (Math.random() < .3) p.ch = HX[rnd(16)]; x.fillStyle = p.m ? `rgba(125,249,195,${(p.life * .9).toFixed(3)})` : `rgba(241,239,233,${(p.life * .7).toFixed(3)})`; x.fillText(p.ch, p.x, p.y); }
     }
     requestAnimationFrame(loop);
   }
@@ -95,7 +114,7 @@
 
   // ---------------------------------------------------------------- scroll: progress line, the section you're in, the hero drifting back, giant numerals sliding
   const links = $$('.nav .lk'), prog = $('#prog'), secs = links.map(l => $('#' + l.dataset.s)).filter(Boolean);
-  const face = $('.hero .face'), copy = $('.hero .copy'), nums = $$('.bignum');
+  const face = $('.hero .face'), copy = $('.hero .copy'), nums = $$('.bignum'), kins = $$('.kin .kt');
   let ticking = false;
   const onScroll = () => {
     ticking = false;
@@ -107,6 +126,7 @@
       if (face) face.style.transform = `translateY(${(y * .16).toFixed(1)}px) scale(${(1 - Math.min(y / innerHeight, 1) * .05).toFixed(4)})`;
       if (copy) copy.style.transform = `translateY(${(y * .06).toFixed(1)}px)`;
     }
+    if (!RM) kins.forEach((k, i) => { const r = k.parentElement.getBoundingClientRect(); if (r.bottom < -50 || r.top > innerHeight + 50) return; const prog = (innerHeight - r.top) / (innerHeight + r.height); k.style.transform = `translateX(${((i % 2 ? -1 : 1) * (prog - .5) * 38 - (i % 2 ? 0 : 20)).toFixed(2)}%)`; });
     if (!RM) nums.forEach(n => { const r = n.parentElement.getBoundingClientRect(); if (r.bottom < 0 || r.top > innerHeight) return; n.style.transform = `translateY(${((r.top - innerHeight / 2) * -.12).toFixed(1)}px)`; });
   };
   addEventListener('scroll', () => { if (!ticking) { ticking = true; requestAnimationFrame(onScroll); } }, { passive: true });

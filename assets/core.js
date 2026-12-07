@@ -104,7 +104,7 @@ function pickWallet() {
 }
 async function disconnect() { try { WAL.cur && WAL.cur.features['standard:disconnect'] && await WAL.cur.features['standard:disconnect'].disconnect(); } catch (e) { } WAL.cur = null; WAL.acct = null; remember(null); setWalletUI(); toast('Disconnected'); }
 addEventListener('keydown', e => { if (e.key === 'Escape') { const b = $('#wpick'); if (b && !b.hidden) b.click(); } });
-$$('[data-connect]').forEach(b => b.addEventListener('click', () => WAL.acct ? disconnect() : pickWallet()));
+$$('[data-connect]').forEach(b => b.addEventListener('click', () => { if (!WAL.acct) return pickWallet(); const m = $('#mine'); if (m && !m.hidden) m.scrollIntoView({ behavior: RM ? 'auto' : 'smooth' }); else disconnect(); }));
 // the wallet picked on one page comes along to the next, without a new prompt
 (() => { const name = remembered(); if (!name) return; let tried = false;
   const scan = async () => { if (tried || WAL.acct) return; const w = solWallets().find(x => x.name === name); if (!w) return; tried = true;
