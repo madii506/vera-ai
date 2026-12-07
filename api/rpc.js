@@ -18,7 +18,7 @@ module.exports = async (req, res) => {
       clearTimeout(t);
       const j = await r.json().catch(() => null);
       if (!j) { last = { error: { message: 'upstream ' + r.status } }; continue; }
-      if (j.error && /rate|limit|429|too many/i.test(JSON.stringify(j.error))) { last = j; continue; }
+      if (j.error && /rate|limit|429|too many|blocked|not allowed|not supported|unavailable|disabled|method not found/i.test(JSON.stringify(j.error))) { last = j; continue; }   // try the next node
       return res.status(200).json(j);
     } catch (e) { last = { error: { message: 'upstream unavailable' } }; }
   }
