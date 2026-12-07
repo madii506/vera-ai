@@ -9,17 +9,20 @@
 <meta property="og:type" content="website">
 <meta property="og:title" content="VERA">
 <meta property="og:description" content="Ask Vera. She handles the rest. The first quantum-proof AI protection.">
-<meta property="og:image" content="/og.jpg">
+<meta property="og:image" content="https://vera-ai-eight.vercel.app/og.jpg">
+<meta property="og:url" content="https://vera-ai-eight.vercel.app/">
+<meta name="twitter:image" content="https://vera-ai-eight.vercel.app/og.jpg">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png">
 <link rel="icon" href="/favicon-64.png" sizes="64x64" type="image/png">
+<link rel="icon" href="/favicon-192.png" sizes="192x192" type="image/png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="preload" href="/assets/newsreader.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/assets/plexmono.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/assets/vera.css?v=1">
+<link rel="stylesheet" href="/assets/vera.css?v=2">
 </head>
 <body>
-<div id="intro" aria-hidden="true"><div class="flash"></div><button class="skip" type="button">Skip</button></div>
+<div id="intro"><div class="flash"></div><div class="gate" hidden><i class="dot"></i><button class="enter" type="button">Enter</button><small>Sound on. Headphones if you have them.</small><button class="quiet" type="button">Enter without sound</button></div><button class="snd" type="button" aria-pressed="true" hidden>Sound on</button><button class="skip" type="button">Skip</button></div>
 <canvas id="rain" aria-hidden="true"></canvas>
 <div id="cring" aria-hidden="true"></div>
 
@@ -63,6 +66,49 @@
   <div class="wtrack"><div class="wrow" id="wrow"></div></div>
 </section>
 
+<section class="band mine" id="mine" hidden>
+  <div class="bignum" aria-hidden="true">00</div>
+  <div class="wrap mgrid">
+    <div class="mleft">
+      <div class="eyebrow">00 — Your Vera</div>
+      <div class="myface"><canvas id="myface" aria-label="Your Vera, drawn from your wallet's hash"></canvas></div>
+      <h3 class="mname" id="myId">VERA</h3>
+      <p class="mwho" id="myWho"></p>
+      <div class="brief" id="myBrief" aria-live="polite"></div>
+      <div class="mbtns"><button class="btn sm" id="myScan" type="button">Sweep again</button><button class="btn ghost sm" id="myOut" type="button">Disconnect</button></div>
+    </div>
+    <div class="card mcard">
+      <div class="mtabs" id="myTabs" role="tablist"><button class="on" data-m="bag" type="button">Bag</button><button data-m="guard" type="button">Guard</button><button data-m="rules" type="button">Rules</button><button data-m="act" type="button">Activity</button><button data-m="key" type="button">Quantum key</button></div>
+      <div class="mpane on" data-m="bag">
+        <div class="mtotal"><small>Your bag, live</small><b id="myTotal">—</b><em id="mySol"></em></div>
+        <div class="mbar" id="myBar"></div>
+        <div class="mlist" id="myBag"></div>
+      </div>
+      <div class="mpane" data-m="guard">
+        <div class="gstats"><div><small>Approvals</small><b id="myA">—</b></div><div><small>Freezable</small><b id="myF">—</b></div><div><small>Bait</small><b id="myB">—</b></div><div><small>Rent back</small><b id="myR">—</b></div></div>
+        <div class="mlist" id="myGuard"></div>
+        <button class="btn wide" id="myFix" type="button" disabled>Nothing to fix</button>
+      </div>
+      <div class="mpane" data-m="rules">
+        <p class="mhint">She checks every trade against these before you sign. Saved in this browser, for this wallet.</p>
+        <label class="rule"><span>Never buy a coin scoring under <b id="rMinV">50</b></span><input type="range" id="rMin" min="0" max="100" step="5" value="50"></label>
+        <label class="rule"><span>Most I'll put in one trade</span><span class="usdin">$<input id="rMax" inputmode="decimal" value="1000"></span></label>
+        <div class="rule"><span>Max slippage</span><span class="seg" id="rSlip"><button data-b="50" type="button">0.5%</button><button data-b="100" type="button">1%</button><button data-b="300" type="button">3%</button></span></div>
+        <label class="rule"><span>Only tokens verified on Jupiter</span><input type="checkbox" id="rVer" class="sw"></label>
+        <div class="rule"><span>Simulate before every signature</span><span class="locked">ALWAYS ON</span></div>
+        <div class="msaved" id="rSaved"></div>
+      </div>
+      <div class="mpane" data-m="act"><div class="mlist" id="myAct"></div></div>
+      <div class="mpane" data-m="key">
+        <p class="mhint">Your wallet signs one message. Its signature becomes the seed of your own SLH-DSA key, so the same wallet always gets the same quantum key and nothing is stored. Signing a message is free and moves nothing.</p>
+        <div class="pqk"><small>Status</small><code id="myKeyState">No key yet</code></div>
+        <div class="pqk"><small>Public key</small><code id="myKeyPub">—</code></div>
+        <div class="mbtns"><button class="btn" id="myKeyGo" type="button">Derive my quantum key</button><a class="btn ghost" href="#vault" id="myKeyVault">Use it in the vault ↓</a></div>
+      </div>
+    </div>
+  </div>
+</section>
+
 <section class="band" id="trade">
   <div class="bignum" aria-hidden="true">01</div>
   <div class="wrap two">
@@ -84,6 +130,7 @@
   </div>
 </section>
 
+<div class="kin" aria-hidden="true"><div class="kt">She checks <em>before you sign.</em> She trades <em>on your word.</em> She guards <em>while you sleep.</em> She signs <em>with hashes.</em></div></div>
 <section class="band dim" id="check">
   <div class="bignum" aria-hidden="true">02</div>
   <div class="wrap">
@@ -93,6 +140,10 @@
     <div class="checkbox rv">
       <form id="cform" class="cin"><input id="cq" placeholder="Paste a token address" autocomplete="off"><button class="btn" type="submit">Check</button></form>
       <div class="report" id="report"><div class="empty">Paste a token address, a link or a transaction. She reads the chain, not the hype.</div></div>
+    </div>
+    <div class="born rv">
+      <div class="bh"><i class="dot"></i><span>JUST BORN ON SOLANA</span><em id="bornStat">Jupiter · newest tokens</em></div>
+      <div class="blist" id="born"><div class="empty">Waiting for the newest coins…</div></div>
     </div>
   </div>
 </section>
@@ -134,6 +185,7 @@
   </div>
 </section>
 
+<div class="kin" aria-hidden="true"><div class="kt">Your keys <em>stay yours.</em> Every move <em>shown first.</em> Real data <em>or a dash.</em> No account. <em>No tracking.</em></div></div>
 <section class="band" id="qday">
   <div class="bignum" aria-hidden="true">05</div>
   <div class="wrap">
@@ -175,11 +227,11 @@
 <div id="wpick" hidden><div class="box"><h4>Connect a wallet <button data-close aria-label="Close">×</button></h4><div id="wpList"></div></div></div>
 <div id="toast" role="status" aria-live="polite"></div>
 <script src="/assets/web3.min.js"></script>
-<script src="/assets/core.js?v=1"></script>
-<script src="/assets/fx.js?v=1"></script>
-<script src="/assets/portrait.js?v=1"></script>
-<script src="/assets/home.js?v=1"></script>
-<script type="module" src="/assets/vault.js?v=1"></script>
-<script type="module" src="/assets/intro3d.js?v=1"></script>
+<script src="/assets/core.js?v=2"></script>
+<script src="/assets/fx.js?v=2"></script>
+<script src="/assets/portrait.js?v=2"></script>
+<script src="/assets/home.js?v=2"></script>
+<script type="module" src="/assets/vault.js?v=2"></script>
+<script type="module" src="/assets/intro3d.js?v=2"></script>
 </body>
 </html>
