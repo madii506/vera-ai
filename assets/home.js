@@ -4,6 +4,13 @@
 (() => {
   const W3 = window.solanaWeb3;
   const SYS = '11111111111111111111111111111111';
+  const thl = $('#thl');
+  function think(msg) {
+    if (!thl) return; const d = document.createElement('div');
+    d.innerHTML = `<time>${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })}</time><span></span>`; thl.prepend(d);
+    const sp = d.querySelector('span'); if (RM) sp.textContent = msg; else { let i = 0; const ty = () => { i += 2; sp.textContent = msg.slice(0, i); if (i < msg.length) setTimeout(ty, 14); }; ty(); }
+    while (thl.children.length > 4) thl.lastChild.remove();
+  }
   const icon = u => !u ? '' : /^data:image\//.test(u) ? u : '/api/img?u=' + encodeURIComponent(u);
   const img = (u, c = '') => u ? `<img class="${c}" src="${esc(icon(u))}" alt="" loading="lazy">` : `<span class="ph ${c}"></span>`;
   document.addEventListener('error', e => { if (e.target && e.target.tagName === 'IMG') e.target.classList.add('noimg'); }, true);
@@ -68,7 +75,18 @@
     if (!t) return { kind: 'coin', none: true, say: isAddr(q) ? 'Jupiter has no token at that address.' : `I can't find a verified token called ${q.toUpperCase()}. Paste its address.` };
     TOK[t.id] = fromJ(t);
     const sc = scoreToken(t);
-    return { kind: 'coin', mint: t.id, score: sc.s, verdict: sc.verdict, title: `${t.symbol} · ${t.name}`, icon: t.icon,
+    let xr = '';
+    try {
+      const to = new Promise((_, rej) => setTimeout(() => rej(new Error('slow')), 9000));
+      const [la, sup] = await Promise.race([Promise.all([rpc('getTokenLargestAccounts', [t.id]), rpc('getTokenSupply', [t.id])]), to]);
+      const total = +(sup.value && sup.value.uiAmountString) || 0, acc = (la.value || []).map(a => +a.uiAmountString || 0);
+      if (total > 0 && acc.length) {
+        const pc = acc.map(a => a / total * 100), mx = Math.max(...pc), top10 = pc.slice(0, 10).reduce((a, b) => a + b, 0);
+        xr = `<div class="xray"><div class="xh"><span>Largest accounts on chain</span><em>top 1 ${pc[0].toFixed(1)}% · top 10 ${top10.toFixed(1)}% · pools and exchanges included</em></div><div class="xb">${pc.slice(0, 20).map((v, i) => `<i style="--h:${Math.max(3, v / mx * 100).toFixed(1)}%;animation-delay:${i * 35}ms" title="#${i + 1}: ${v.toFixed(2)}% of supply"></i>`).join('')}</div></div>`;
+      }
+    } catch (e) { }
+    think(`Checked ${t.symbol}: ${sc.s}/100, ${VWORD[sc.verdict].toLowerCase()}.`);
+    return { kind: 'coin', mint: t.id, extra: xr, score: sc.s, verdict: sc.verdict, title: `${t.symbol} · ${t.name}`, icon: t.icon,
       say: sc.verdict === 'ok' ? 'Nothing on chain worries me here.' : sc.verdict === 'warn' ? 'Tradeable, with things you should know first.' : 'I would not touch this one.',
       facts: [['Price', usd(t.usdPrice)], ['Market cap', big(t.mcap)], ['Liquidity', big(t.liquidity)], ['Holders', num(t.holderCount)], ['24h', pctTxt(t.stats24h && t.stats24h.priceChange)], ['Age', ageTxt(sc.age)]],
       flags: sc.flags };
@@ -245,7 +263,7 @@
   async function guard(addr) {
     if (!isAddr(addr)) { toast('That isn\'t a Solana address'); return null; }
     $('#gq').value = addr; $('#glist').innerHTML = '<div class="empty scanning"><span class="sweep"></span>Sweeping every token account…</div>';
-    try { const g = await scanWallet(addr); Object.assign(G, g); renderGuard(g); return g; }
+    try { const g = await scanWallet(addr); Object.assign(G, g); renderGuard(g); think(`Swept ${short(addr)}: ${g.count} token accounts, ${g.approvals.length} approval${g.approvals.length === 1 ? '' : 's'}, ${g.bait.length} bait.`); return g; }
     catch (e) { $('#glist').innerHTML = `<div class="empty">The Solana node didn't answer: ${esc(e.message)}. Try again.</div>`; return null; }
   }
   $('#gform').addEventListener('submit', e => { e.preventDefault(); const q = $('#gq').value.trim() || (WAL.acct && WAL.acct.address); if (q) guard(q); });
@@ -297,6 +315,7 @@
       tr.q = q; const out = +q.outAmount / 10 ** to.decimals;
       tOut.textContent = fmt(out); $('#tRoute').textContent = routeLabel(q); $('#tImp').textContent = (+q.priceImpactPct * 100).toFixed(2) + '%'; $('#tMs').textContent = q._ms + ' ms';
       paintPath(q); if (tNote.dataset.err) { tNote.textContent = ''; delete tNote.dataset.err; }
+      if (Date.now() - (tr.thought || 0) > 40000) { tr.thought = Date.now(); think(`Asked Jupiter: ${fmt(amt)} ${fi.symbol} gets ${fmt(out)} ${to.symbol} via ${routeLabel(q)}, in ${q._ms} ms.`); }
       qbar.classList.remove('run'); void qbar.offsetWidth; qbar.classList.add('run');
     } catch (e) { if (n !== tr.n) return; tr.q = null; tOut.textContent = '—'; ['#tRoute', '#tImp', '#tMs'].forEach(s => { $(s).textContent = '—'; }); $('#tPath').innerHTML = ''; tNote.dataset.err = '1'; tNote.textContent = /route/i.test(e.message) ? 'Jupiter found no route for this pair right now.' : 'Jupiter didn\'t answer. She\'ll ask again in 15 seconds.'; }
     finally { tOut.classList.remove('ld'); goBtn(); }
@@ -357,6 +376,7 @@
       $('#wrow').innerHTML = h + `<span class="dup" aria-hidden="true">${h}</span>`;
       $('#wrow').style.animationDuration = Math.max(40, WATCH.length * 4.2) + 's';
       $('#wstat').textContent = `Jupiter · top trending, 5m · ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+      { const nb = WATCH.filter(w => w.sc.verdict === 'bad').length, nc = WATCH.filter(w => w.sc.verdict === 'ok').length; think(`Scored the ${WATCH.length} coins trending on Jupiter: ${nc} look${nc === 1 ? 's' : ''} clean, ${nb} look${nb === 1 ? 's' : ''} risky.`); }
     } catch (e) { if (!WATCH.length) $('#wrow').innerHTML = '<span class="wc off">Jupiter didn\'t answer. She\'ll look again in a minute.</span>'; $('#wstat').textContent = 'Jupiter · offline'; }
   }
   $('#wrow').addEventListener('click', e => { const c = e.target.closest('.wc[data-mint]'); if (!c) return; $('#check').scrollIntoView({ behavior: RM ? 'auto' : 'smooth' }); runCheck('coin', c.dataset.mint); });
@@ -481,7 +501,7 @@
     const p = await priceOf([t.mint]).catch(() => ({})), x = p[t.mint];
     return say([`${t.symbol} is ${usd(x && x.usdPrice)} right now${x && x.priceChange24h != null ? `, ${pctTxt(x.priceChange24h)} in 24 hours` : ''}.`, acts([['Check it', 'report', 'coin|' + t.mint], ['Trade it', 'buy', t.mint]])]);
   }
-  function chatHello() { return say(['I\'m Vera. I check coins, links, wallets and transactions before you sign. I find the best route when you trade. And I keep a key a quantum computer can\'t fake.', acts([['Check a coin', 'ask', 'check JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN'], ['What\'s trending?', 'ask', 'what\'s trending?'], ['Scan my wallet', 'ask', 'scan my wallet']])]); }
+  function chatHello() { return say(['I\'m Vera. I check coins, links, wallets and transactions before you sign. I find the best route when you trade. And I keep a key a quantum computer can\'t fake.', acts([['Check a coin', 'ask', 'check JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN'], ['What\'s trending?', 'ask', 'what\'s trending?'], ['Watch SOL', 'ask', 'watch SOL, tell me if it moves 3%'], ['Scan my wallet', 'ask', 'scan my wallet']])]); }
   async function handle(q) {
     const lo = q.toLowerCase(), compact = q.replace(/\s+/g, '');
     const url = q.match(/((?:https?:\/\/)?(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?(?:\/[^\s?]*)?(?:\?[^\s]*)?)/i);
@@ -490,6 +510,7 @@
     if (/\b(buy|sell|swap|convert)\b/.test(lo) || /^trade\s/.test(lo)) return chatTrade(q);
     if (addr) return chatAddr(addr[0]);
     if (url && /[a-z]/i.test(url[1].split('.').pop())) return chatLink(url[1]);
+    if (/^(please\s+)?(watch|track|alert me)\b|tell me if/.test(lo)) return chatWatch(q);
     if (/(my wallet|my bag|approvals|drain)/.test(lo)) return chatMyWallet();
     if (/(quantum|q-?day|vault|slh|post-quantum|shor)/.test(lo)) return chatQuantum();
     if (/(trending|what'?s hot|watching|movers)/.test(lo)) return chatTrending();
@@ -656,6 +677,8 @@
         const sc = scoreToken(t), age = t.firstPool && t.firstPool.createdAt ? (Date.now() - Date.parse(t.firstPool.createdAt)) / 1000 : null, fresh = bornFirst || !BORN.has(t.id);
         return `<div class="br${fresh ? ' new' : ''}" style="animation-delay:${bornFirst ? i * 60 : 0}ms" data-mint="${esc(t.id)}">${t.icon ? img(t.icon) : '<span class="ph"></span>'}<div class="nm"><b>${esc(t.symbol || short(t.id))}</b><small>${esc((t.name || '').slice(0, 30))}</small></div><div class="c"><small>Age</small>${age == null ? '—' : age < 3600 ? Math.max(1, Math.round(age / 60)) + ' min' : ageTxt(age / 86400)}</div><div class="c"><small>Mcap</small>${big(t.mcap)}</div><div class="c"><small>Holders</small>${num(t.holderCount)}</div><span class="vd ${sc.verdict}">${sc.s} · ${VWORD[sc.verdict]}</span></div>`;
       }).join('');
+      const fresh = list.filter(t => !BORN.has(t.id)).length;
+      if (fresh) think(`${fresh} new coin${fresh === 1 ? '' : 's'} born on Solana. Newest: ${list[0].symbol}, scored ${scoreToken(list[0]).s}/100.`);
       list.forEach(t => BORN.add(t.id)); bornFirst = false;
       $('#bornStat').textContent = `Jupiter · newest tokens · ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
     } catch (e) { if (bornFirst) el.innerHTML = '<div class="empty">Jupiter didn\'t answer. She\'ll look again in 20 seconds.</div>'; $('#bornStat').textContent = 'Jupiter · offline'; }
@@ -664,10 +687,52 @@
   let bornVis = false; if ('IntersectionObserver' in window) new IntersectionObserver(es => { bornVis = es[0].isIntersecting; if (bornVis) loadBorn(); }).observe($('#born')); else loadBorn();
   setInterval(() => { if (bornVis && !document.hidden) loadBorn(); }, 20000);
 
+  // ---------------------------------------------------------------- network fees right now, from the last 150 slots
+  async function feeWeather() {
+    try {
+      const r = await rpc('getRecentPrioritizationFees', [[]]);
+      const f = (r || []).map(x => x.prioritizationFee).filter(x => x > 0).sort((a, b) => a - b), med = f.length ? f[Math.floor(f.length / 2)] : 0;
+      const lab = med < 50000 ? 'calm' : med < 500000 ? 'busy' : 'heavy', sol = med * 200000 / 1e6 / 1e9;
+      $('#tFee').innerHTML = `<i class="fw ${lab}"></i>${lab} · ~${fmt(sol, 6)} SOL`;
+      return { lab, med };
+    } catch (e) { $('#tFee').textContent = '—'; return null; }
+  }
+  // ---------------------------------------------------------------- coins she watches for you, while this tab is open
+  const WK2 = 'vera:watches'; let WAT = []; try { WAT = JSON.parse(localStorage.getItem(WK2) || '[]'); } catch (e) { }
+  function paintW() { const el = $('#watching'); el.hidden = !WAT.length; el.innerHTML = WAT.map((w, i) => `<span class="wt${w.fired ? ' hit' : ''}"><i class="dot"></i><b>${esc(w.sym)}</b> ±${w.pct}% <small>from ${usd(w.base)}${w.last ? ` · now ${usd(w.last)}` : ''}</small><button data-i="${i}" type="button" aria-label="Stop watching ${esc(w.sym)}">×</button></span>`).join(''); }
+  const saveW = () => { try { localStorage.setItem(WK2, JSON.stringify(WAT)); } catch (e) { } paintW(); };
+  $('#watching').addEventListener('click', e => { const b = e.target.closest('button[data-i]'); if (!b) return; const w = WAT.splice(+b.dataset.i, 1)[0]; saveW(); if (w) think(`Stopped watching ${w.sym}.`); });
+  async function tickWatches() {
+    if (!WAT.length) return;
+    try {
+      const pr = await priceOf(WAT.map(w => w.mint));
+      for (const w of WAT) { const p = pr[w.mint] && pr[w.mint].usdPrice; if (p == null) continue; w.last = p; const ch = (p - w.base) / w.base * 100;
+        if (Math.abs(ch) >= w.pct && !w.fired) { w.fired = true; const msg = `${w.sym} moved ${pctTxt(ch)} since you asked me to watch it. It's ${usd(p)} now.`;
+          say([msg, acts([['Check it', 'report', 'coin|' + w.mint], ['Trade it', 'buy', w.mint]])]); toast(msg); think(msg);
+          try { if ('Notification' in window && Notification.permission === 'granted') new Notification('VERA', { body: msg, icon: '/favicon-192.png' }); } catch (e) { } } }
+      saveW();
+    } catch (e) { }
+  }
+  async function chatWatch(q) {
+    const m = q.match(/(?:watch|track|alert me (?:on|about)?)\s+\$?([1-9A-HJ-NP-Za-km-z]{32,44}|[a-z0-9]{2,12})/i), pm = q.match(/(\d+(?:\.\d+)?)\s*%/);
+    if (!m) return say(['Which coin? Say “watch JUP, tell me if it moves 5%”.']);
+    const t = await resolveSym(m[1]); if (!t) return say([`I can't find a verified token called ${m[1].toUpperCase()}. Paste its address.`]);
+    const pr = await priceOf([t.mint]).catch(() => ({})), base = pr[t.mint] && pr[t.mint].usdPrice; if (base == null) return say(['Jupiter has no price for it right now.']);
+    const pct = pm ? Math.max(.5, Math.min(90, +pm[1])) : 5;
+    WAT = WAT.filter(w => w.mint !== t.mint).concat([{ mint: t.mint, sym: t.symbol, base, pct, at: Date.now() }]).slice(-6); saveW();
+    try { if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission(); } catch (e) { }
+    think(`Watching ${t.symbol} from ${usd(base)}, ±${pct}%.`);
+    return say([`Watching ${t.symbol} from ${usd(base)}. If it moves ${pct}% either way while this tab is open, I'll tell you here${'Notification' in window ? ', and with a notification if you allow it' : ''}.`]);
+  }
+  setInterval(() => { if (!document.hidden || WAT.length) tickWatches(); }, 30000);
+
   // ---------------------------------------------------------------- start
   paintTok(); goBtn();
   loadTokens(POP).then(() => { paintTok(); requote(); }).catch(() => { requote(); });
   loadWatch(); setInterval(() => { if (!document.hidden) loadWatch(); }, 60000);
+  paintW(); tickWatches();
+  feeWeather().then(fw => { if (fw) think(`Read the last 150 Solana slots: fees are ${fw.lab}.`); }); setInterval(() => { if (!document.hidden) feeWeather(); }, 45000);
+  rpc('getSlot').then(sl => think(`Connected to Solana at slot ${Number(sl).toLocaleString('en-US')}.`)).catch(() => think('The Solana node didn\'t answer. I\'ll keep trying.'));
   const hello = () => say(['I\'m Vera. Paste a coin, a link, a wallet or a transaction and I\'ll check it before you sign. Or tell me what to buy.'], 700);
   if (window.__entered) hello(); else addEventListener('vera:in', hello, { once: true });
 })();

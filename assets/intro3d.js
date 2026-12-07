@@ -1,5 +1,5 @@
 // VERA intro, first person: she walks a dark hall of laptops that wake as she passes, sits at her own PC at the far end and dives into its screen.
-import { makeScore } from './score.js?v=2';
+import { makeScore } from './score.js?v=3';
 let T;   // three.js loads only when the intro actually plays
 let score = null, ended = false;
 
@@ -29,16 +29,17 @@ function screenCanvas(kind, face) {
   const c = document.createElement('canvas'); c.width = 256; c.height = 160; const x = c.getContext('2d');
   const tex = new T.CanvasTexture(c); tex.colorSpace = T.SRGBColorSpace;
   const lines = Array.from({ length: 14 }, () => Array.from({ length: 30 }, () => HEX[(Math.random() * 16) | 0]).join(''));
-  let blink = 0;
+  let blink = 0; const seed = Math.random() * 6;
   const draw = () => {
     if (kind === 'face' && face) {
       x.fillStyle = '#0b1513'; x.fillRect(0, 0, 256, 160); x.drawImage(face, 48, 0, 160, 160);
       x.fillStyle = 'rgba(0,0,0,.28)'; for (let y = 0; y < 160; y += 3) x.fillRect(0, y, 256, 1);
     } else if (kind === 'ask') {
-      x.fillStyle = '#0d1312'; x.fillRect(0, 0, 256, 160);
-      x.fillStyle = '#e6e3dc'; x.font = '600 26px monospace'; x.fillText('ask vera', 28, 88);
-      if (blink++ % 2) { x.fillStyle = '#7df9c3'; x.fillRect(150, 68, 12, 24); }
-      x.fillStyle = '#4f6a5f'; x.font = '12px monospace'; x.fillText('she is listening', 28, 120);
+      x.fillStyle = '#0a100f'; x.fillRect(0, 0, 256, 160);
+      const tt = performance.now() / 1000, lx = Math.sin(tt * .8 + seed) * 11, ly = Math.cos(tt * .6 + seed) * 4, shut = (blink++ + (seed * 10 | 0)) % 19 === 0;
+      x.strokeStyle = '#7df9c3'; x.lineWidth = 3; x.beginPath(); x.ellipse(128, 80, 38, shut ? 2 : 30, 0, 0, 7); x.stroke();
+      if (!shut) { x.fillStyle = '#7df9c3'; x.beginPath(); x.arc(128 + lx, 80 + ly, 10, 0, 7); x.fill(); x.fillStyle = '#0a100f'; x.beginPath(); x.arc(128 + lx, 80 + ly, 3.5, 0, 7); x.fill(); }
+      x.fillStyle = 'rgba(0,0,0,.32)'; for (let y = 0; y < 160; y += 3) x.fillRect(0, y, 256, 1);
     } else {
       x.fillStyle = '#081512'; x.fillRect(0, 0, 256, 160);
       lines.shift(); lines.push(Array.from({ length: 30 }, () => HEX[(Math.random() * 16) | 0]).join(''));
@@ -52,6 +53,7 @@ function screenCanvas(kind, face) {
 
 async function start() {
   T = await import('./three.module.min.js');
+  host.classList.add('hold');   // the script is alive: it ends the intro itself, so the CSS backstop stands down
   const R = new T.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
   if (!R.getContext()) throw new Error('no gl');
   R.setPixelRatio(Math.min(devicePixelRatio || 1, innerWidth < 760 ? 1.25 : 1.5)); R.setSize(innerWidth, innerHeight);
@@ -110,14 +112,22 @@ async function start() {
     const L = new T.Matrix4().compose(new T.Vector3(lx, 0.775, z), new T.Quaternion().setFromEuler(new T.Euler(0, yaw, 0)), new T.Vector3(1, 1, 1));
     bases.setMatrixAt(i, L);
     const tilt = -0.32 + (Math.random() - .5) * 0.1;
-    lids.setMatrixAt(i, L.clone().multiply(new T.Matrix4().compose(new T.Vector3(0, 0.1, -0.115), new T.Quaternion().setFromEuler(new T.Euler(tilt, 0, 0)), new T.Vector3(1, 1, 1))));
+    const lidM = new T.Matrix4().compose(new T.Vector3(0, 0.1, -0.115), new T.Quaternion().setFromEuler(new T.Euler(tilt, 0, 0)), new T.Vector3(1, 1, 1));
+    const scrM = new T.Matrix4().compose(new T.Vector3(0, 0.1, -0.109), new T.Quaternion().setFromEuler(new T.Euler(tilt, 0, 0)), new T.Vector3(1, 1, 1));
+    lids.setMatrixAt(i, L.clone().multiply(lidM));
     const kind = slots[i], j = idx[kind]++;
-    screens[kind].setMatrixAt(j, L.clone().multiply(new T.Matrix4().compose(new T.Vector3(0, 0.1, -0.109), new T.Quaternion().setFromEuler(new T.Euler(tilt, 0, 0)), new T.Vector3(1, 1, 1))));
+    screens[kind].setMatrixAt(j, L.clone().multiply(scrM));
     screens[kind].setColorAt(j, new T.Color(0.03, 0.03, 0.03));
     o.position.set(lx + face_ * 0.2, 0.7665, z); o.rotation.set(-Math.PI / 2, 0, 0); o.updateMatrix(); pools.setMatrixAt(i, o.matrix); pools.setColorAt(i, new T.Color(0, 0, 0));
-    items.push({ kind, j, i, z, wake: 0, jitter: Math.random() });
+    items.push({ kind, j, i, z, lx, yaw, lidM, scrM, turns: Math.random() < .78, rate: .025 + Math.random() * .05, wake: 0, jitter: Math.random() });
   }
   [desks, bases, lids, pools].forEach(m => { m.instanceMatrix.needsUpdate = true; S.add(m); });
+  const PM = new T.Matrix4(), PM2 = new T.Matrix4(), PQ = new T.Quaternion(), PE = new T.Euler(), PV = new T.Vector3(), P1 = new T.Vector3(1, 1, 1), POOLQ = new T.Quaternion().setFromEuler(new T.Euler(-Math.PI / 2, 0, 0));
+  function place(it) {
+    PQ.setFromEuler(PE.set(0, it.yaw, 0)); PM.compose(PV.set(it.lx, .775, it.z), PQ, P1);
+    bases.setMatrixAt(it.i, PM); lids.setMatrixAt(it.i, PM2.multiplyMatrices(PM, it.lidM)); screens[it.kind].setMatrixAt(it.j, PM2.multiplyMatrices(PM, it.scrM));
+    PM2.compose(PV.set(it.lx + Math.sin(it.yaw) * .2, .7665, it.z + Math.cos(it.yaw) * .2), POOLQ, P1); pools.setMatrixAt(it.i, PM2);
+  }
   for (const k of kinds) screens[k].instanceColor.needsUpdate = true;
 
   // her desk at the end of the hall
@@ -130,9 +140,8 @@ async function start() {
     vx.fillStyle = '#030505'; vx.fillRect(0, 0, 1024, 600);
     if (on > 0) {
       vx.globalAlpha = on; if (face) vx.drawImage(face, 262, 0, 500, 500);
-      vx.fillStyle = '#efece5'; vx.font = '500 44px monospace'; vx.textAlign = 'center'; vx.fillText('VERA', 512, 556);
-      vx.fillStyle = '#7df9c3'; vx.beginPath(); vx.arc(430, 541, 8, 0, 7); vx.fill();
-      vx.globalAlpha = 1; vx.textAlign = 'left';
+      vx.fillStyle = '#7df9c3'; vx.beginPath(); vx.arc(512, 548, 9, 0, 7); vx.fill();
+      vx.globalAlpha = 1;
       vx.fillStyle = 'rgba(0,0,0,.18)'; for (let y = (t * 40) % 4; y < 600; y += 4) vx.fillRect(0, y, 1024, 2);
     }
     else { vx.fillStyle = `rgba(125,249,195,${(0.35 + 0.3 * Math.sin(t * 3.2)).toFixed(3)})`; vx.beginPath(); vx.arc(512, 300, 9, 0, 7); vx.fill(); }
@@ -171,6 +180,14 @@ async function start() {
     // laptops wake in a wave ahead of her, then all show her face for a beat
     const wakeZ = p.z - 7.5, gl = t > 5.0 && t < 5.55;
     if (gl !== glitch) { glitch = gl; for (const k of ['hex', 'ask']) screens[k].material.map = gl ? scr.face.tex : scr[k].tex; }
+    // as she passes, the laptops turn to watch her, and keep watching her back
+    let moved = false;
+    if (t > 1.2) for (const it of items) {
+      if (!it.turns) continue; const dz = p.z - it.z; if (dz > 14 || dz < -10) continue;
+      let d = Math.atan2(p.x - it.lx, p.z - it.z) - it.yaw; d = Math.atan2(Math.sin(d), Math.cos(d));
+      if (Math.abs(d) < .003) continue; it.yaw += d * (gl ? .3 : it.rate); place(it); moved = true;
+    }
+    if (moved) { bases.instanceMatrix.needsUpdate = lids.instanceMatrix.needsUpdate = pools.instanceMatrix.needsUpdate = true; for (const k of kinds) screens[k].instanceMatrix.needsUpdate = true; }
     for (const it of items) {
       if (it.z > wakeZ && it.wake < 1) it.wake = Math.min(1, it.wake + 0.035 + it.jitter * 0.03);
       let b = 0.03 + it.wake * (0.78 + 0.22 * Math.sin(now / 90 + it.jitter * 40));
@@ -193,17 +210,18 @@ async function start() {
   }
   const frame = now => { if (finished) return; requestAnimationFrame(frame); if (window.__intro) window.__intro.alive = performance.now(); if (!window.__introHold) render(waiting ? t0 : now); };
   requestAnimationFrame(frame);
-  // the door: one press starts the walk and her score (browsers only play sound after a press)
-  const gate = host.querySelector('.gate'), enterB = host.querySelector('.enter'), snd = host.querySelector('.snd');
-  host.classList.add('hold');
-  const go = withSound => {
-    if (!waiting) return; waiting = false; t0 = performance.now();
-    if (gate) gate.classList.add('go');
-    if (withSound) { try { score = makeScore({ WALK, SIT, DIVE }); if (score) score.begin(); } catch (e) { score = null; } }
-    if (snd && score) { snd.hidden = false; snd.onclick = () => { const m = snd.getAttribute('aria-pressed') === 'true'; snd.setAttribute('aria-pressed', String(!m)); snd.textContent = m ? 'Sound off' : 'Sound on'; score.setMuted(m); }; }
-  };
-  if (gate && enterB) { gate.hidden = false; requestAnimationFrame(() => gate.classList.add('in')); enterB.addEventListener('click', () => go(true)); const q = host.querySelector('.quiet'); if (q) q.addEventListener('click', () => go(false)); setTimeout(() => { try { enterB.focus({ preventScroll: true }); } catch (e) { } }, 300); }
-  else go(false);
+  // no door, no words: the walk starts by itself. Browsers only allow sound after a click, tap or key,
+  // so the first one brings her score in at the point the walk has reached. The speaker icon does the same.
+  waiting = false; t0 = performance.now();
+  const snd = host.querySelector('.snd');
+  const setSnd = on => { if (snd) snd.setAttribute('aria-pressed', String(on)); };
+  const startSound = () => { if (score || finished) return; try { score = makeScore({ WALK, SIT, DIVE }); if (score) { score.begin((performance.now() - t0) / 1000); setSnd(true); } } catch (e) { score = null; } };
+  const gesture = e => { if (finished || (e.key && e.key === 'Escape') || (e.target && e.target.closest && e.target.closest('.skip,.snd'))) return; startSound(); };
+  ['pointerdown', 'keydown', 'touchend'].forEach(ev => addEventListener(ev, gesture, { passive: true }));
+  if (snd) snd.addEventListener('click', () => { if (!score) return startSound(); const on = snd.getAttribute('aria-pressed') !== 'true'; setSnd(on); score.setMuted(!on); });
+  // film grain over the hall
+  const grain = host.querySelector('.grain');
+  if (grain) { const g = document.createElement('canvas'); g.width = g.height = 160; const gx = g.getContext('2d'), im = gx.createImageData(160, 160); for (let k = 0; k < im.data.length; k += 4) { const v = Math.random() * 255 | 0; im.data[k] = im.data[k + 1] = im.data[k + 2] = v; im.data[k + 3] = 255; } gx.putImageData(im, 0, 0); grain.style.backgroundImage = `url(${g.toDataURL()})`; }
   // a fixed clock for filming: __intro.step(seconds) renders that exact moment
-  window.__intro = { ready: true, get t0() { return t0; }, get waiting() { return waiting; }, step: s => { window.__introHold = true; if (waiting) go(false); if (!finished) render(t0 + s * 1000); } };
+  window.__intro = { ready: true, get t0() { return t0; }, get waiting() { return waiting; }, step: s => { window.__introHold = true; if (!finished) render(t0 + s * 1000); } };
 }
