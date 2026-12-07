@@ -1,0 +1,531 @@
+// VERA home: her chat, the trade card, the checks (coin, link, transaction), the wallet guard, what she's watching, and the Q-Day clock.
+// Every number comes from Jupiter or a Solana node at the moment you look. If a source is down, she says so.
+'use strict';
+(() => {
+  const W3 = window.solanaWeb3;
+  const SYS = '11111111111111111111111111111111';
+  const icon = u => !u ? '' : /^data:image\//.test(u) ? u : '/api/img?u=' + encodeURIComponent(u);
+  const img = (u, c = '') => u ? `<img class="${c}" src="${esc(icon(u))}" alt="" loading="lazy">` : `<span class="ph ${c}"></span>`;
+  document.addEventListener('error', e => { if (e.target && e.target.tagName === 'IMG') e.target.classList.add('noimg'); }, true);
+  const fmt = (x, d) => x == null || !isFinite(x) ? '—' : x.toLocaleString('en-US', { maximumFractionDigits: d != null ? d : x >= 1000 ? 2 : x >= 1 ? 4 : 6 });
+  const pctTxt = x => x == null || !isFinite(x) ? '—' : (x > 0 ? '+' : '') + x.toFixed(2) + '%';
+  const b58d = s => { let n = 0n; for (const c of s) { const i = B58.indexOf(c); if (i < 0) throw new Error('not base58'); n = n * 58n + BigInt(i); } const out = []; while (n > 0n) { out.unshift(Number(n & 255n)); n >>= 8n; } for (const c of s) { if (c !== '1') break; out.unshift(0); } return Uint8Array.from(out); };
+
+  // ---------------------------------------------------------------- tokens she knows by heart; everything else comes from Jupiter
+  const TOK = {};
+  const POP = [SOL_MINT, USDC_MINT, 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB', 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN', 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263', 'EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm', 'jtojtomepa8beP8AuQc6eXt5FriJwfFMwQx2v2f9mCL', 'HZ1JovNiVvGrGNiiYvEozEVgZ58xaU3RKwX8eACQBCt3', '4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R', '7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr'];
+  TOK[SOL_MINT] = { mint: SOL_MINT, symbol: 'SOL', name: 'Solana', decimals: 9 };
+  TOK[USDC_MINT] = { mint: USDC_MINT, symbol: 'USDC', name: 'USD Coin', decimals: 6 };
+  const fromJ = t => ({ mint: t.id, symbol: t.symbol, name: t.name, decimals: t.decimals, icon: t.icon, verified: !!t.isVerified, usdPrice: t.usdPrice, raw: t });
+  async function loadTokens(mints) {
+    const need = [...new Set(mints)].filter(m => isAddr(m) && !(TOK[m] && TOK[m].raw));
+    for (let i = 0; i < need.length; i += 100) (await searchTokens(need.slice(i, i + 100).join(','))).forEach(t => { TOK[t.id] = fromJ(t); });
+  }
+  const sym = m => (TOK[m] && TOK[m].symbol) || short(m);
+  async function resolveSym(s) {
+    const S = x => (x || '').replace(/^\$/, '').toUpperCase();
+    if (isAddr(s)) { await loadTokens([s]); return TOK[s] || null; } s = S(s);
+    const k = Object.values(TOK).find(t => S(t.symbol) === s && (t.verified || t.mint === SOL_MINT || t.mint === USDC_MINT)); if (k) return k;
+    const arr = await searchTokens(s), ex = arr.filter(t => S(t.symbol) === s);
+    const best = (ex.length ? ex : []).sort((a, b) => (b.isVerified - a.isVerified) || ((b.liquidity || 0) - (a.liquidity || 0)))[0];
+    if (!best) return null; const t = fromJ(best); TOK[t.mint] = t; return t;
+  }
+
+  // ---------------------------------------------------------------- how she scores a coin: every point she takes off is shown
+  function scoreToken(t) {
+    const a = t.audit || {}, f = []; let s = 100;
+    const add = (lvl, txt, pts) => { f.push({ lvl, txt }); s -= pts || 0; };
+    const issued = t.isVerified && (t.liquidity || 0) > 5e6;   // stablecoins and wrapped assets: issuer keys are part of the design
+    if (a.isSus) add('bad', 'Jupiter flags this token as suspicious', 30);
+    if (t.audit) {
+      if (!a.mintAuthorityDisabled) issued ? add('warn', 'Its issuer can mint more. Normal for stablecoins and wrapped assets', 5) : add('bad', 'The creator can still mint more', 25);
+      else add('ok', 'Mint authority is off. No new supply');
+      if (!a.freezeAuthorityDisabled) issued ? add('warn', 'Its issuer can freeze accounts', 5) : add('warn', 'The issuer can freeze holders\' tokens', 12);
+      else add('ok', 'Freeze authority is off');
+    }
+    const top = a.topHoldersPercentage; if (top != null) { const tx = `Top 10 holders own ${top.toFixed(1)}%`; top > 50 ? add('bad', tx, 15) : top > 30 ? add('warn', tx, 7) : add('ok', tx); }
+    if (a.devBalancePercentage > 10) add('bad', `The deployer still holds ${a.devBalancePercentage.toFixed(1)}%`, 10);
+    if (a.devMints > 50) add('warn', `Its deployer has launched ${num(a.devMints)} tokens`, 6);
+    const liq = t.liquidity; if (liq != null) { liq < 10000 ? add('bad', `Thin liquidity: ${big(liq)}`, 15) : liq < 50000 ? add('warn', `Liquidity ${big(liq)}`, 8) : add('ok', `Liquidity ${big(liq)}`); }
+    if (t.organicScore != null && t.organicScore < 20) add('bad', 'Almost no organic activity. The volume looks like bots', 20);
+    else if (t.organicScoreLabel) { const ol = t.organicScoreLabel; ol === 'low' ? add('warn', 'Low organic activity', 10) : ol === 'medium' ? add('warn', 'Medium organic activity', 4) : add('ok', 'High organic activity'); }
+    t.isVerified ? add('ok', 'Verified on Jupiter') : add('warn', 'Not verified on Jupiter', 5);
+    const age = t.firstPool && t.firstPool.createdAt ? (Date.now() - Date.parse(t.firstPool.createdAt)) / 864e5 : null;
+    if (age != null && age < 1) add('warn', `First pool is ${Math.max(1, Math.round(age * 24))} hour${age * 24 < 1.5 ? '' : 's'} old`, 12);
+    else if (age != null && age < 7) add('warn', `First pool is ${Math.round(age)} days old`, 5);
+    if (t.holderCount != null && t.holderCount < 100) add('warn', `Only ${t.holderCount} holders`, 8);
+    s = clamp(Math.round(s), 0, 100);
+    const bads = f.filter(x => x.lvl === 'bad').length; if (bads) s = Math.min(s, 70); if (bads > 1) s = Math.min(s, 45);
+    return { s, verdict: s >= 75 ? 'ok' : s >= 50 ? 'warn' : 'bad', flags: f.sort((x, y) => 'bwo'.indexOf(x.lvl[0]) - 'bwo'.indexOf(y.lvl[0])), age };
+  }
+  const VWORD = { ok: 'LOOKS CLEAN', warn: 'CAREFUL', bad: 'RISKY' };
+  const ageTxt = d => d == null ? '—' : d < 1 ? Math.max(1, Math.round(d * 24)) + ' h' : d < 60 ? Math.round(d) + ' d' : d < 730 ? Math.round(d / 30) + ' mo' : (d / 365).toFixed(1) + ' y';
+
+  async function checkCoin(q) {
+    let t;
+    if (isAddr(q)) [t] = await searchTokens(q);
+    else { const r = await resolveSym(q); t = r && r.raw; }
+    if (!t) return { kind: 'coin', none: true, say: isAddr(q) ? 'Jupiter has no token at that address.' : `I can't find a verified token called ${q.toUpperCase()}. Paste its address.` };
+    TOK[t.id] = fromJ(t);
+    const sc = scoreToken(t);
+    return { kind: 'coin', mint: t.id, score: sc.s, verdict: sc.verdict, title: `${t.symbol} · ${t.name}`, icon: t.icon,
+      say: sc.verdict === 'ok' ? 'Nothing on chain worries me here.' : sc.verdict === 'warn' ? 'Tradeable, with things you should know first.' : 'I would not touch this one.',
+      facts: [['Price', usd(t.usdPrice)], ['Market cap', big(t.mcap)], ['Liquidity', big(t.liquidity)], ['Holders', num(t.holderCount)], ['24h', pctTxt(t.stats24h && t.stats24h.priceChange)], ['Age', ageTxt(sc.age)]],
+      flags: sc.flags };
+  }
+
+  // ---------------------------------------------------------------- links: she reads the address itself, she never opens it
+  const OFFICIAL = { 'jup.ag': 'Jupiter', 'phantom.com': 'Phantom', 'phantom.app': 'Phantom', 'solflare.com': 'Solflare', 'backpack.app': 'Backpack', 'backpack.exchange': 'Backpack', 'raydium.io': 'Raydium', 'pump.fun': 'pump.fun', 'magiceden.io': 'Magic Eden', 'tensor.trade': 'Tensor', 'solana.com': 'Solana', 'meteora.ag': 'Meteora', 'orca.so': 'Orca', 'dexscreener.com': 'DEX Screener', 'birdeye.so': 'Birdeye', 'solscan.io': 'Solscan', 'jito.network': 'Jito', 'marinade.finance': 'Marinade', 'drift.trade': 'Drift', 'kamino.finance': 'Kamino', 'axiom.trade': 'Axiom', 'gmgn.ai': 'GMGN', 'x.com': 'X', 'twitter.com': 'X', 'github.com': 'GitHub', 'discord.com': 'Discord', 't.me': 'Telegram', 'coinbase.com': 'Coinbase', 'binance.com': 'Binance', 'kraken.com': 'Kraken' };
+  const BRANDS = { jupiter: 'jup.ag', jup: 'jup.ag', phantom: 'phantom.com', solflare: 'solflare.com', backpack: 'backpack.app', raydium: 'raydium.io', pumpfun: 'pump.fun', magiceden: 'magiceden.io', tensor: 'tensor.trade', solana: 'solana.com', meteora: 'meteora.ag', dexscreener: 'dexscreener.com', birdeye: 'birdeye.so', solscan: 'solscan.io', jito: 'jito.network', marinade: 'marinade.finance', kamino: 'kamino.finance', axiom: 'axiom.trade', gmgn: 'gmgn.ai', coinbase: 'coinbase.com', binance: 'binance.com', metamask: 'metamask.io', ledger: 'ledger.com' };
+  const BAIT = ['claim', 'airdrop', 'reward', 'bonus', 'giveaway', 'free', 'whitelist', 'presale', 'connect', 'validate', 'verify', 'sync', 'restore', 'recover', 'migrate', 'unlock', 'allocation', 'eligib', 'drop', 'redeem', 'refund', 'support', 'rectify', 'dapp', 'wallet-'];
+  const SHORT = ['bit.ly', 't.co', 'tinyurl.com', 'rb.gy', 'cutt.ly', 'is.gd', 'shorturl.at', 'tiny.cc', 'goo.su'];
+  const RISKY_TLD = ['xyz', 'top', 'click', 'icu', 'live', 'site', 'online', 'buzz', 'rest', 'cfd', 'sbs', 'monster', 'shop', 'lol', 'quest', 'cc', 'pw', 'cyou', 'bond', 'store', 'world', 'info', 'pro'];
+  function checkLink(raw) {
+    let s = raw.trim(); if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) s = 'https://' + s;
+    let u; try { u = new URL(s); } catch (e) { return { kind: 'link', none: true, say: 'That doesn\'t look like a link.' }; }
+    const host = u.hostname.toLowerCase().replace(/\.$/, ''), f = []; let sc = 72;
+    const add = (lvl, txt, pts) => { f.push({ lvl, txt }); sc -= pts || 0; };
+    const off = Object.keys(OFFICIAL).find(d => host === d || host.endsWith('.' + d));
+    if (off) { sc = 96; add('ok', `This is ${OFFICIAL[off]}'s real domain`); }
+    if (/^\d+\.\d+\.\d+\.\d+$/.test(host) || host.includes(':')) add('bad', 'A bare IP address, not a domain', 35);
+    if (host.split('.').some(l => l.startsWith('xn--'))) add('bad', 'Uses lookalike letters (punycode) to imitate another name', 40);
+    if (u.username || u.password || /@/.test(raw.replace(/^[^/]*\/\//, '').split('/')[0])) add('bad', 'Hides the real address behind an @', 35);
+    const norm = host.replace(/0/g, 'o').replace(/1/g, 'l').replace(/3/g, 'e').replace(/5/g, 's').replace(/4/g, 'a').replace(/rn/g, 'm').replace(/[^a-z]/g, '');
+    if (!off) { const b = Object.keys(BRANDS).find(k => norm.includes(k)); if (b) add('bad', `Pretends to be ${OFFICIAL[BRANDS[b]] || b}. The real one is ${BRANDS[b]}`, 45); }
+    if (!off) { const hits = BAIT.filter(w => (host + u.pathname).toLowerCase().includes(w)); if (hits.length) add(hits.length > 1 ? 'bad' : 'warn', `Bait words: ${hits.slice(0, 3).join(', ')}`, Math.min(30, hits.length * 14)); }
+    if (SHORT.includes(host)) add('warn', 'A shortened link hides where it really goes', 18);
+    const tld = host.split('.').pop(); if (!off && RISKY_TLD.includes(tld)) add('warn', `.${tld} is cheap and common in scams. Not proof on its own`, 8);
+    if (!off && (host.match(/-/g) || []).length >= 2) add('warn', 'Several hyphens in the name', 6);
+    if (!off && host.split('.').length > 3) add('warn', 'Deeply nested subdomains', 6);
+    if (u.protocol === 'http:') add('warn', 'No HTTPS: anyone on the network can change the page', 12);
+    if (!off && !f.length) add('warn', 'No red flags in the address, but it isn\'t a site I know', 0);
+    sc = clamp(Math.round(sc), 0, 100); const verdict = sc >= 75 ? 'ok' : sc >= 50 ? 'warn' : 'bad';
+    return { kind: 'link', score: sc, verdict, title: host, say: verdict === 'ok' ? 'This is the real one.' : verdict === 'warn' ? 'Careful. Don\'t connect a wallet until you\'re sure.' : 'Don\'t connect your wallet here.',
+      facts: [['Domain', esc(host)], ['Protocol', u.protocol.replace(':', '').toUpperCase()], ['Path', esc((u.pathname + u.search).slice(0, 24) || '/')]], flags: f.sort((x, y) => 'bwo'.indexOf(x.lvl[0]) - 'bwo'.indexOf(y.lvl[0])) };
+  }
+
+  // ---------------------------------------------------------------- transactions: decode every instruction, then run it against the chain without sending it
+  const PROGS = { [SYS]: 'System', [TOKEN]: 'Token', [TOKEN22]: 'Token-2022', ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL: 'Associated token', ComputeBudget111111111111111111111111111111: 'Compute budget', MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr: 'Memo', JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4: 'Jupiter', whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc: 'Orca Whirlpool', '675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8': 'Raydium AMM', CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK: 'Raydium CLMM', CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C: 'Raydium CPMM', LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo: 'Meteora DLMM', '6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P': 'pump.fun', pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA: 'PumpSwap', metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s: 'Metaplex metadata', Stake11111111111111111111111111111111111111: 'Stake', AddressLookupTab1e1111111111111111111111111: 'Lookup table', BASALLukwuXwv7d2iNsg1DeC6wmooo5GuoUfLzuRdQrz: 'Basalt vault' };
+  const u64 = (d, o) => { let n = 0n; for (let i = 7; i >= 0; i--) n = (n << 8n) | BigInt(d[o + i] || 0); return n; };
+  const u32 = (d, o) => (d[o] | d[o + 1] << 8 | d[o + 2] << 16 | d[o + 3] << 24) >>> 0;
+  function parseTx(bytes) {
+    if (!W3) throw new Error('decoder not loaded');
+    return W3.VersionedTransaction.deserialize(bytes);
+  }
+  async function txKeys(msg) {
+    const st = msg.staticAccountKeys.map(k => k.toBase58()), lk = msg.addressTableLookups || [];
+    if (!lk.length) return st;
+    const w = [], r = [];
+    for (const l of lk) {
+      const info = await rpc('getAccountInfo', [l.accountKey.toBase58(), { encoding: 'jsonParsed' }]);
+      const addrs = (info && info.value && info.value.data && info.value.data.parsed && info.value.data.parsed.info && info.value.data.parsed.info.addresses) || [];
+      l.writableIndexes.forEach(i => w.push(addrs[i] || '(lookup)')); l.readonlyIndexes.forEach(i => r.push(addrs[i] || '(lookup)'));
+    }
+    return [...st, ...w, ...r];
+  }
+  function describe(ix, keys, payer) {
+    const pid = keys[ix.programIdIndex], d = ix.data, ac = ix.accountKeyIndexes.map(i => keys[i]), name = PROGS[pid] || short(pid);
+    const o = { prog: name, lvl: 'ok', txt: '' };
+    if (pid === SYS) {
+      const k = u32(d, 0);
+      if (k === 2) { o.txt = `Send ${fmt(Number(u64(d, 4)) / 1e9)} SOL to ${short(ac[1])}`; o.lvl = ac[0] === payer ? 'warn' : 'ok'; o.sol = Number(u64(d, 4)) / 1e9; }
+      else if (k === 1) { o.txt = `Hand ${short(ac[0])} to another program`; o.lvl = 'bad'; o.flag = ac[0] === payer ? 'Gives your wallet account away to another program' : 'Reassigns an account to another program'; }
+      else if (k === 0) o.txt = 'Create an account';
+      else o.txt = 'System instruction ' + k;
+    } else if (pid === TOKEN || pid === TOKEN22) {
+      const k = d[0];
+      if (k === 3 || k === 12) o.txt = `Transfer tokens to ${short(ac[k === 3 ? 1 : 2])}`;
+      else if (k === 4 || k === 13) { o.txt = `Approve ${short(ac[k === 4 ? 1 : 2])} to move your tokens`; o.lvl = 'bad'; o.flag = `Lets ${short(ac[k === 4 ? 1 : 2])} move your tokens later, without asking`; }
+      else if (k === 6) { o.txt = 'Change who controls a token account'; o.lvl = 'bad'; o.flag = d[1] === 2 ? 'Hands ownership of your token account to someone else' : 'Changes an authority on a token account'; }
+      else if (k === 9) { o.txt = `Close an account, rent to ${short(ac[1])}`; if (ac[1] !== payer) { o.lvl = 'warn'; o.flag = 'Sends an account\'s rent to someone else'; } }
+      else if (k === 8 || k === 15) { o.txt = 'Burn tokens'; o.lvl = 'warn'; o.flag = 'Burns tokens'; }
+      else if (k === 5) o.txt = 'Revoke an approval';
+      else if (k === 7 || k === 14) o.txt = 'Mint tokens';
+      else if (k === 1 || k === 16 || k === 18) o.txt = 'Open a token account';
+      else o.txt = 'Token instruction ' + k;
+    } else if (PROGS[pid]) o.txt = PROGS[pid] === 'Compute budget' ? 'Set compute and priority fee' : 'Call ' + PROGS[pid];
+    else { o.txt = 'Call an unknown program ' + short(pid); o.lvl = 'warn'; o.flag = `Calls a program I don't know: ${short(pid)}`; }
+    return o;
+  }
+  // run it on the chain without sending: what leaves the fee payer, what each of their token accounts gains or loses
+  async function simulate(bytes, keys, payer, msg) {
+    const wr = keys.filter((k, i) => isAddr(k) && k !== payer && msg.isAccountWritable(i)).slice(0, 24);
+    const pre = wr.length ? await rpc('getMultipleAccounts', [wr, { encoding: 'base64' }]) : { value: [] };
+    const mine = [];
+    (pre.value || []).forEach((a, i) => { if (!a || (a.owner !== TOKEN && a.owner !== TOKEN22)) return; const b = b64ToBytes(a.data[0]); if (b.length < 165) return; if (b58(b.slice(32, 64)) !== payer) return; mine.push({ key: wr[i], mint: b58(b.slice(0, 32)), pre: u64(b, 64) }); });
+    const bal = await rpc('getBalance', [payer]);
+    const sim = await rpc('simulateTransaction', [bytesToB64(bytes), { encoding: 'base64', sigVerify: false, replaceRecentBlockhash: true, accounts: { encoding: 'base64', addresses: [payer, ...mine.map(m => m.key)] } }]);
+    const v = sim.value || {}, accs = v.accounts || [];
+    const solDelta = accs[0] ? (accs[0].lamports - bal.value) / 1e9 : null;
+    await loadTokens(mine.map(m => m.mint)).catch(() => { });
+    const toks = mine.map((m, i) => { const a = accs[i + 1]; if (!a) return null; const b = b64ToBytes(a.data[0]); const post = b.length >= 72 ? u64(b, 64) : 0n; const dec = (TOK[m.mint] && TOK[m.mint].decimals) || 0; return { mint: m.mint, delta: Number(post - m.pre) / 10 ** dec }; }).filter(x => x && x.delta);
+    return { err: v.err, logs: v.logs || [], units: v.unitsConsumed, sol: solDelta, toks };
+  }
+  async function checkTx(raw) {
+    const s = raw.replace(/\s+/g, '');
+    const tryParse = b => { try { return parseTx(b); } catch (e) { return null; } };
+    let tx = null;
+    if (/^[A-Za-z0-9+/]+={0,2}$/.test(s)) { try { tx = tryParse(b64ToBytes(s)); } catch (e) { } }
+    if (!tx && /^[1-9A-HJ-NP-Za-km-z]+$/.test(s)) { try { tx = tryParse(b58d(s)); } catch (e) { } }
+    if (!tx) return { kind: 'tx', none: true, say: 'I can\'t read that as a Solana transaction. Paste it as base64 or base58.' };
+    let bytes;
+    bytes = tx.serialize();
+    const msg = tx.message, keys = await txKeys(msg), payer = keys[0];
+    const ixs = msg.compiledInstructions.map(ix => describe(ix, keys, payer));
+    let sim = null, simErr = null; try { sim = await simulate(bytes, keys, payer, msg); } catch (e) { simErr = e.message; }
+    let sc = 100; const flags = [];
+    ixs.filter(x => x.flag).forEach(x => { flags.push({ lvl: x.lvl, txt: x.flag }); sc -= x.lvl === 'bad' ? 35 : 10; });
+    if (sim && sim.err) { flags.unshift({ lvl: 'bad', txt: 'It fails when run against the chain right now: ' + JSON.stringify(sim.err).slice(0, 80) }); sc -= 30; }
+    else if (sim) flags.push({ lvl: 'ok', txt: `Runs cleanly against the chain (${num(sim.units)} compute units)` });
+    if (simErr) flags.push({ lvl: 'warn', txt: 'Couldn\'t simulate it: ' + simErr });
+    const progs = [...new Set(ixs.map(x => x.prog))];
+    if (progs.every(p => Object.values(PROGS).includes(p))) flags.push({ lvl: 'ok', txt: 'Only calls programs I know: ' + progs.filter(p => p !== 'Compute budget').join(', ') });
+    sc = clamp(sc, 0, 100); const verdict = sc >= 75 ? 'ok' : sc >= 50 ? 'warn' : 'bad';
+    const moves = sim ? [sim.sol != null ? `<div class="mv ${sim.sol < 0 ? 'out' : 'in'}"><b>${sim.sol < 0 ? '−' : '+'}${fmt(Math.abs(sim.sol), 6)} SOL</b><span>fee payer</span></div>` : '', ...sim.toks.map(t => `<div class="mv ${t.delta < 0 ? 'out' : 'in'}"><b>${t.delta < 0 ? '−' : '+'}${fmt(Math.abs(t.delta))} ${esc(sym(t.mint))}</b><span>your token account</span></div>`)].join('') : '';
+    const extra = `${moves ? `<div class="moves">${moves}</div>` : ''}<ol class="ixs">${ixs.map(x => `<li class="${x.lvl}"><small>${esc(x.prog)}</small>${esc(x.txt)}</li>`).join('')}</ol>`;
+    return { kind: 'tx', score: sc, verdict, title: `Transaction · ${ixs.length} instruction${ixs.length === 1 ? '' : 's'}`, say: verdict === 'ok' ? 'It does what it looks like it does.' : verdict === 'warn' ? 'Read the flags before you sign.' : 'Don\'t sign this.',
+      facts: [['Fee payer', short(payer)], ['SOL change', sim && sim.sol != null ? (sim.sol > 0 ? '+' : '') + fmt(sim.sol, 6) : '—'], ['Programs', progs.length]], flags, extra, sim, payer };
+  }
+
+  // ---------------------------------------------------------------- the report card
+  const report = $('#report');
+  function renderReport(r, el = report) {
+    if (r.none) { el.innerHTML = `<div class="empty">${esc(r.say)}</div>`; return; }
+    const C = 2 * Math.PI * 74;
+    el.innerHTML = `<div class="rep"><div class="ring v-${r.verdict}"><svg viewBox="0 0 170 170"><circle cx="85" cy="85" r="74" class="bg"/><circle cx="85" cy="85" r="74" class="fg" style="stroke-dasharray:${C.toFixed(1)};stroke-dashoffset:${C.toFixed(1)}"/></svg><div class="v"><b>0</b><small>${VWORD[r.verdict]}</small></div></div>
+      <div class="rbody"><h4>${r.icon ? img(r.icon) : ''}<span>${esc(r.title)}</span></h4><p class="say">${esc(r.say)}</p>
+      ${r.facts && r.facts.length ? `<div class="facts">${r.facts.map(([k, v]) => `<div><small>${k}</small><b>${v}</b></div>`).join('')}</div>` : ''}
+      <div class="flags">${r.flags.map((f, i) => `<div class="flag ${f.lvl}" style="animation-delay:${i * 70}ms"><i>${f.lvl === 'ok' ? '✓' : f.lvl === 'warn' ? '!' : '✕'}</i><span>${esc(f.txt)}</span></div>`).join('')}</div>${r.extra || ''}
+      ${r.kind === 'coin' ? `<div class="racts"><button class="btn ghost sm" data-act="buy" data-mint="${esc(r.mint)}">Trade it</button><a class="btn ghost sm" href="https://solscan.io/token/${esc(r.mint)}" target="_blank" rel="noopener">Solscan ↗</a></div>` : ''}</div></div>`;
+    requestAnimationFrame(() => requestAnimationFrame(() => { const fg = el.querySelector('.fg'); if (fg) fg.style.strokeDashoffset = (C * (1 - r.score / 100)).toFixed(1); const b = el.querySelector('.ring b'); if (b) countTo(b, r.score, v => Math.round(v), 1100); }));
+  }
+  const busy = (el, txt) => { el.innerHTML = `<div class="empty scanning"><span class="sweep"></span>${esc(txt)}</div>`; };
+
+  // ---------------------------------------------------------------- 02: the check tabs
+  let ctab = 'coin';
+  const PH = { coin: 'Paste a token address or a ticker', link: 'Paste a link', tx: 'Paste a transaction (base64 or base58)' };
+  $('#ctabs').addEventListener('click', e => { const b = e.target.closest('button[data-t]'); if (!b) return; setTab(b.dataset.t); });
+  function setTab(t) { ctab = t; $$('#ctabs button').forEach(b => b.classList.toggle('on', b.dataset.t === t)); $('#cq').placeholder = PH[t]; $('#cq').value = ''; }
+  async function runCheck(t, q) {
+    setTab(t); $('#cq').value = q;
+    busy(report, t === 'coin' ? 'Reading the token from Jupiter…' : t === 'link' ? 'Reading the link…' : 'Decoding and simulating…');
+    try { const r = t === 'coin' ? await checkCoin(q) : t === 'link' ? checkLink(q) : await checkTx(q); renderReport(r); return r; }
+    catch (e) { report.innerHTML = `<div class="empty">${esc(e.message || 'Something didn\'t answer')}. She'll try again if you press Check.</div>`; }
+  }
+  $('#cform').addEventListener('submit', e => { e.preventDefault(); const q = $('#cq').value.trim(); if (q) runCheck(ctab, q); });
+
+  // ---------------------------------------------------------------- 03: the wallet guard
+  const G = { addr: null, approvals: [], empties: [], bait: [], freezable: [], rows: [] };
+  const BAITRX = /(https?:|www\.|\.(com|io|xyz|net|org|app|fun|gg|me|top|site|live|claim|vip|pro)\b|claim|visit|airdrop|reward|voucher|eligible|\$\d)/i;
+  async function scanWallet(addr) {
+    const [bal, t1, t2] = await Promise.all([rpc('getBalance', [addr]), rpc('getTokenAccountsByOwner', [addr, { programId: TOKEN }, { encoding: 'jsonParsed' }]), rpc('getTokenAccountsByOwner', [addr, { programId: TOKEN22 }, { encoding: 'jsonParsed' }])]);
+    const acc = [...(t1.value || []).map(a => [a, TOKEN]), ...(t2.value || []).map(a => [a, TOKEN22])].map(([a, prog]) => { const i = a.account.data.parsed.info, ta = i.tokenAmount || {}; return { key: a.pubkey, prog, lamports: a.account.lamports, mint: i.mint, raw: ta.amount, ui: +ta.uiAmountString || 0, dec: ta.decimals, delegate: i.delegate, delegated: i.delegatedAmount && +i.delegatedAmount.uiAmountString, state: i.state }; });
+    await loadTokens(acc.map(a => a.mint)).catch(() => { });
+    const out = { addr, sol: bal.value / 1e9, approvals: [], empties: [], bait: [], freezable: [], frozen: [], rows: [] };
+    for (const a of acc) {
+      const t = TOK[a.mint], r = t && t.raw, name = t ? `${t.symbol || ''} ${t.name || ''}` : '';
+      if (a.delegate) { out.approvals.push(a); out.rows.push({ a, lvl: 'bad', tag: 'APPROVAL', d: `${short(a.delegate)} can move ${a.delegated != null ? fmt(a.delegated) : 'your'} ${sym(a.mint)}` }); }
+      if (a.state === 'frozen') { out.frozen.push(a); out.rows.push({ a, lvl: 'bad', tag: 'FROZEN', d: 'The issuer froze this account' }); }
+      if (t && !t.verified && BAITRX.test(name)) { out.bait.push(a); out.rows.push({ a, lvl: 'bad', tag: 'BAIT', d: 'A scam airdrop. Never open its link' }); }
+      if (a.raw === '0' && a.prog === TOKEN && !a.delegate) { out.empties.push(a); out.rows.push({ a, lvl: 'warn', tag: 'EMPTY', d: `Holds ${fmt(a.lamports / 1e9, 5)} SOL of rent you can take back` }); }
+      if (r && r.audit && !r.audit.freezeAuthorityDisabled && a.raw !== '0') { out.freezable.push(a); if (!out.rows.some(x => x.a === a)) out.rows.push({ a, lvl: 'warn', tag: 'FREEZABLE', d: 'Its issuer can freeze it' }); }
+    }
+    const clean = acc.filter(a => !out.rows.some(x => x.a === a) && a.raw !== '0').slice(0, 8);
+    clean.forEach(a => out.rows.push({ a, lvl: 'ok', tag: 'OK', d: `${fmt(a.ui)} ${sym(a.mint)}` }));
+    out.rent = out.empties.reduce((s, a) => s + a.lamports, 0) / 1e9; out.count = acc.length;
+    return out;
+  }
+  function renderGuard(g) {
+    countTo($('#gA'), g.approvals.length, v => Math.round(v)); countTo($('#gF'), g.freezable.length + g.frozen.length, v => Math.round(v)); countTo($('#gB'), g.bait.length, v => Math.round(v)); countTo($('#gR'), g.rent, v => v.toFixed(4));
+    $('#glist').innerHTML = g.rows.length ? g.rows.map((x, i) => { const t = TOK[x.a.mint]; return `<div class="gi" style="animation-delay:${Math.min(i, 14) * 45}ms">${t && t.icon ? img(t.icon) : '<span class="ph"></span>'}<div><div class="t">${esc(t ? t.symbol || short(x.a.mint) : short(x.a.mint))}</div><div class="d">${esc(x.d)}</div></div><span class="tag ${x.lvl}">${x.tag}</span></div>`; }).join('')
+      : `<div class="empty">No token accounts. ${fmt(g.sol, 4)} SOL and nothing for anyone to drain.</div>`;
+    const fixable = g.approvals.length + g.empties.length, mine = WAL.acct && WAL.acct.address === g.addr, f = $('#gFix');
+    f.disabled = !fixable; f.textContent = !fixable ? 'Nothing to fix' : !mine ? (WAL.acct ? 'Connect this wallet to fix it' : 'Connect to fix it') : `Fix it: revoke ${g.approvals.length}, close ${g.empties.length}${g.rent ? ` (+${fmt(g.rent, 4)} SOL)` : ''}`;
+  }
+  async function guard(addr) {
+    if (!isAddr(addr)) { toast('That isn\'t a Solana address'); return null; }
+    $('#gq').value = addr; $('#glist').innerHTML = '<div class="empty scanning"><span class="sweep"></span>Sweeping every token account…</div>';
+    try { const g = await scanWallet(addr); Object.assign(G, g); renderGuard(g); return g; }
+    catch (e) { $('#glist').innerHTML = `<div class="empty">The Solana node didn't answer: ${esc(e.message)}. Try again.</div>`; return null; }
+  }
+  $('#gform').addEventListener('submit', e => { e.preventDefault(); const q = $('#gq').value.trim() || (WAL.acct && WAL.acct.address); if (q) guard(q); });
+  function fixTxs(g) {
+    const { Transaction, TransactionInstruction, PublicKey, ComputeBudgetProgram } = W3, owner = new PublicKey(g.addr);
+    const ixs = [...g.approvals.map(a => new TransactionInstruction({ programId: new PublicKey(a.prog), keys: [{ pubkey: new PublicKey(a.key), isSigner: false, isWritable: true }, { pubkey: owner, isSigner: true, isWritable: false }], data: Uint8Array.of(5) })),
+      ...g.empties.map(a => new TransactionInstruction({ programId: new PublicKey(a.prog), keys: [{ pubkey: new PublicKey(a.key), isSigner: false, isWritable: true }, { pubkey: owner, isSigner: false, isWritable: true }, { pubkey: owner, isSigner: true, isWritable: false }], data: Uint8Array.of(9) }))];
+    const out = []; for (let i = 0; i < ixs.length; i += 20) { const tx = new Transaction(); tx.add(ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 20000 })); ixs.slice(i, i + 20).forEach(x => tx.add(x)); tx.feePayer = owner; out.push(tx); }
+    return out;
+  }
+  $('#gFix').addEventListener('click', async () => {
+    if (!G.addr) return;
+    if (!WAL.acct) { await pickWallet(); if (WAL.acct) renderGuard(G); return; }
+    if (WAL.acct.address !== G.addr) { toast('Scan your connected wallet to fix it'); guard(WAL.acct.address); return; }
+    const f = $('#gFix'); f.disabled = true;
+    try {
+      const txs = fixTxs(G);
+      for (let i = 0; i < txs.length; i++) {
+        f.textContent = `Simulating ${i + 1} of ${txs.length}…`;
+        const { blockhash } = (await rpc('getLatestBlockhash', [{ commitment: 'confirmed' }])).value; txs[i].recentBlockhash = blockhash;
+        const bytes = txs[i].serialize({ requireAllSignatures: false, verifySignatures: false });
+        const ck = await checkTx(bytesToB64(bytes)); if (ck.sim && ck.sim.err) throw new Error('Simulation failed, nothing was sent');
+        f.textContent = `Sign ${i + 1} of ${txs.length} in your wallet…`;
+        const sig = await signAndSend(bytes); f.textContent = 'Confirming…'; await confirm(sig);
+        toast('Cleaned. ' + short(sig));
+      }
+      await guard(G.addr);
+    } catch (e) { toast(e.message || 'Cancelled'); renderGuard(G); }
+  });
+
+  // ---------------------------------------------------------------- 01: the trade card
+  const tr = { from: USDC_MINT, to: SOL_MINT, slip: 50, q: null, n: 0, timer: null, vis: false };
+  const SLIPS = [10, 50, 100, 300];
+  const tIn = $('#tIn'), tOut = $('#tOut'), tGo = $('#tGo'), tNote = $('#tNote');
+  const qbar = document.createElement('div'); qbar.className = 'qbar'; qbar.innerHTML = '<i></i>'; $('#tMeta').after(qbar);
+  function tokBtn(el, m) { const t = TOK[m] || {}; el.innerHTML = `${t.icon ? img(t.icon) : ''}<span>${esc(t.symbol || short(m))}</span><em>▾</em>`; }
+  function paintTok() { tokBtn($('#tFrom'), tr.from); tokBtn($('#tTo'), tr.to); }
+  function goBtn() {
+    if (!WAL.acct) { tGo.textContent = 'Connect to sign'; tGo.dataset.off = '0'; return; }
+    tGo.textContent = tr.q ? `Swap ${sym(tr.from)} → ${sym(tr.to)}` : 'Swap'; tGo.dataset.off = tr.q ? '0' : '1';
+  }
+  async function requote() {
+    const n = ++tr.n, amt = parseFloat(tIn.value), fi = TOK[tr.from], to = TOK[tr.to];
+    if (!(amt > 0) || !fi || !to || fi.decimals == null || to.decimals == null) { tr.q = null; tOut.textContent = '—'; $('#tPath').innerHTML = ''; goBtn(); return; }
+    tOut.classList.add('ld');
+    try {
+      const q = await quote(fi.mint, to.mint, String(Math.round(amt * 10 ** fi.decimals)), tr.slip); if (n !== tr.n) return;
+      tr.q = q; const out = +q.outAmount / 10 ** to.decimals;
+      tOut.textContent = fmt(out); $('#tRoute').textContent = routeLabel(q); $('#tImp').textContent = (+q.priceImpactPct * 100).toFixed(2) + '%'; $('#tMs').textContent = q._ms + ' ms';
+      paintPath(q); if (tNote.dataset.err) { tNote.textContent = ''; delete tNote.dataset.err; }
+      qbar.classList.remove('run'); void qbar.offsetWidth; qbar.classList.add('run');
+    } catch (e) { if (n !== tr.n) return; tr.q = null; tOut.textContent = '—'; ['#tRoute', '#tImp', '#tMs'].forEach(s => { $(s).textContent = '—'; }); $('#tPath').innerHTML = ''; tNote.dataset.err = '1'; tNote.textContent = /route/i.test(e.message) ? 'Jupiter found no route for this pair right now.' : 'Jupiter didn\'t answer. She\'ll ask again in 15 seconds.'; }
+    finally { tOut.classList.remove('ld'); goBtn(); }
+  }
+  function paintPath(q) {
+    const steps = q.routePlan || [], groups = [];
+    for (const s of steps) { const si = s.swapInfo || {}, g = groups.find(x => x.i === si.inputMint && x.o === si.outputMint); if (g) g.l.push([si.label, s.percent]); else groups.push({ i: si.inputMint, o: si.outputMint, l: [[si.label, s.percent]] }); }
+    if (!groups.length) { $('#tPath').innerHTML = ''; return; }
+    let h = `<span class="hop tk">${esc(sym(groups[0].i || q.inputMint))}</span>`, k = 1;
+    for (const g of groups) h += `<span class="ar" style="animation-delay:${k++ * 90}ms">→</span><span class="hop lb" style="animation-delay:${k++ * 90}ms">${g.l.map(([l, p]) => esc(l || 'pool') + (p && p < 100 ? ` <small>${p}%</small>` : '')).join(' + ')}</span><span class="ar" style="animation-delay:${k++ * 90}ms">→</span><span class="hop tk" style="animation-delay:${k++ * 90}ms">${esc(sym(g.o))}</span>`;
+    $('#tPath').innerHTML = h;
+  }
+  let tdeb; tIn.addEventListener('input', () => { tIn.value = tIn.value.replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1'); clearTimeout(tdeb); tdeb = setTimeout(requote, 350); });
+  $('#tFlip').addEventListener('click', () => { [tr.from, tr.to] = [tr.to, tr.from]; if (tr.q) tIn.value = (+tr.q.outAmount / 10 ** TOK[tr.from].decimals).toFixed(Math.min(6, TOK[tr.from].decimals)).replace(/\.?0+$/, ''); paintTok(); requote(); });
+  $('#tSlip').addEventListener('click', e => { tr.slip = SLIPS[(SLIPS.indexOf(tr.slip) + 1) % SLIPS.length]; e.currentTarget.textContent = (tr.slip / 100) + '%'; requote(); });
+  // the token picker
+  const pick = document.createElement('div'); pick.className = 'tpick'; pick.hidden = true;
+  pick.innerHTML = '<input placeholder="Search a token or paste a mint" autocomplete="off"><div class="tpl"></div>'; $('#tradeCard').append(pick);
+  let pickSide = 'from', pdeb;
+  const tpl = pick.querySelector('.tpl'), pin = pick.querySelector('input');
+  const listToks = arr => { tpl.innerHTML = arr.filter(Boolean).map(t => `<button data-m="${esc(t.mint)}">${t.icon ? img(t.icon) : '<span class="ph"></span>'}<b>${esc(t.symbol || short(t.mint))}</b><small>${esc(t.name || '')}${t.verified ? ' ✓' : ''}</small></button>`).join('') || '<div class="empty">No token by that name.</div>'; };
+  function openPick(side) { pickSide = side; pick.hidden = false; pin.value = ''; listToks(POP.map(m => TOK[m])); requestAnimationFrame(() => pick.classList.add('on')); pin.focus({ preventScroll: true }); }
+  const closePick = () => { pick.classList.remove('on'); pick.hidden = true; };
+  $('#tFrom').addEventListener('click', () => openPick('from')); $('#tTo').addEventListener('click', () => openPick('to'));
+  pin.addEventListener('input', () => { clearTimeout(pdeb); pdeb = setTimeout(async () => { const q = pin.value.trim(); if (!q) return listToks(POP.map(m => TOK[m])); try { const arr = (await searchTokens(q)).slice(0, 12).map(t => { TOK[t.id] = TOK[t.id] && TOK[t.id].raw ? TOK[t.id] : fromJ(t); return TOK[t.id]; }); listToks(arr); } catch (e) { tpl.innerHTML = '<div class="empty">Jupiter didn\'t answer.</div>'; } }, 280); });
+  tpl.addEventListener('click', e => { const b = e.target.closest('button[data-m]'); if (!b) return; const m = b.dataset.m; if (pickSide === 'from') { if (m === tr.to) tr.to = tr.from; tr.from = m; } else { if (m === tr.from) tr.from = tr.to; tr.to = m; } closePick(); paintTok(); requote(); });
+  document.addEventListener('pointerdown', e => { if (!pick.hidden && !pick.contains(e.target) && !e.target.closest('#tFrom,#tTo')) closePick(); });
+  addEventListener('keydown', e => { if (e.key === 'Escape' && !pick.hidden) closePick(); });
+  tGo.addEventListener('click', async () => {
+    if (!WAL.acct) { await pickWallet(); goBtn(); return; }
+    if (!tr.q) return;
+    const q = tr.q; tGo.dataset.off = '1';
+    try {
+      tNote.textContent = 'Building the swap…'; const bytes = await swapTx(q, WAL.acct.address);
+      tNote.textContent = 'Running it against the chain first…'; const ck = await checkTx(bytesToB64(bytes));
+      if (ck.none) throw new Error('She couldn\'t read the swap Jupiter built. Nothing was sent');
+      if (ck.sim && ck.sim.err) throw new Error('The swap fails right now. Nothing was sent');
+      const sd = ck.sim ? ck.sim.toks.map(t => `${t.delta > 0 ? '+' : '−'}${fmt(Math.abs(t.delta))} ${sym(t.mint)}`).join(' · ') : '';
+      tNote.textContent = `Simulated: ${sd || 'ok'}${ck.sim && ck.sim.sol != null ? ` · SOL ${ck.sim.sol > 0 ? '+' : ''}${fmt(ck.sim.sol, 5)}` : ''}. Sign it in your wallet.`;
+      const sig = await signAndSend(bytes); tNote.innerHTML = `Sent. Confirming… <a href="${solscan(sig)}" target="_blank" rel="noopener">${short(sig)} ↗</a>`;
+      const ok = await confirm(sig); tNote.innerHTML = `${ok ? 'Done.' : 'Sent, still confirming.'} <a href="${solscan(sig)}" target="_blank" rel="noopener">View on Solscan ↗</a>`; toast(ok ? 'Swap confirmed' : 'Swap sent');
+    } catch (e) { tNote.textContent = e.message || 'Cancelled'; }
+    finally { goBtn(); requote(); }
+  });
+  if ('IntersectionObserver' in window) new IntersectionObserver(es => { tr.vis = es[0].isIntersecting; }).observe($('#tradeCard')); else tr.vis = true;
+  setInterval(() => { if (tr.vis && !document.hidden) requote(); }, 15000);
+
+  // ---------------------------------------------------------------- the strip: what she's watching, scored
+  let WATCH = [];
+  async function loadWatch() {
+    try {
+      const arr = await jget('/tokens/v2/toptrending/5m?limit=24'); if (!Array.isArray(arr) || !arr.length) throw new Error('empty');
+      WATCH = arr.map(t => { TOK[t.id] = fromJ(t); return { t, sc: scoreToken(t) }; });
+      const card = ({ t, sc }) => `<button class="wc" data-mint="${esc(t.id)}">${t.icon ? img(t.icon) : '<span class="ph"></span>'}<span><span class="nm">${esc(t.symbol)}</span><span class="sub">${big(t.mcap)} · 5m ${pctTxt(t.stats5m && t.stats5m.priceChange)}</span></span><span class="vd ${sc.verdict}">${sc.s} · ${VWORD[sc.verdict]}</span></button>`;
+      const h = WATCH.map(card).join('');
+      $('#wrow').innerHTML = h + `<span class="dup" aria-hidden="true">${h}</span>`;
+      $('#wrow').style.animationDuration = Math.max(40, WATCH.length * 4.2) + 's';
+      $('#wstat').textContent = `Jupiter · top trending, 5m · ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+    } catch (e) { if (!WATCH.length) $('#wrow').innerHTML = '<span class="wc off">Jupiter didn\'t answer. She\'ll look again in a minute.</span>'; $('#wstat').textContent = 'Jupiter · offline'; }
+  }
+  $('#wrow').addEventListener('click', e => { const c = e.target.closest('.wc[data-mint]'); if (!c) return; $('#check').scrollIntoView({ behavior: RM ? 'auto' : 'smooth' }); runCheck('coin', c.dataset.mint); });
+
+  // ---------------------------------------------------------------- 05: Q-Day
+  const QDAY = Date.UTC(2027, 2, 31);
+  const cel = { d: $('#cd'), h: $('#ch'), m: $('#cm'), s: $('#cs') };
+  function tick() {
+    let d = Math.max(0, QDAY - Date.now()); const v = { d: Math.floor(d / 864e5) }; d -= v.d * 864e5; v.h = Math.floor(d / 36e5); d -= v.h * 36e5; v.m = Math.floor(d / 6e4); v.s = Math.floor((d - v.m * 6e4) / 1000);
+    for (const k in v) { const s = k === 'd' ? String(v[k]) : String(v[k]).padStart(2, '0'); if (cel[k].textContent !== s) { cel[k].textContent = s; if (!RM) { cel[k].classList.remove('ticked'); void cel[k].offsetWidth; cel[k].classList.add('ticked'); } } }
+  }
+  tick(); setInterval(tick, 1000);
+
+  // ---------------------------------------------------------------- her chat
+  const log = $('#log');
+  const scrollLog = () => { log.scrollTop = log.scrollHeight; };
+  function me(text) { const d = document.createElement('div'); d.className = 'msg me'; d.textContent = text; log.append(d); scrollLog(); }
+  let speaking = Promise.resolve();
+  function say(parts, think) { speaking = speaking.then(() => sayNow(parts, think)); return speaking; }
+  async function sayNow(parts, think) {
+    window.__vbusy = (window.__vbusy || 0) + 1;
+    try { return await sayInner(parts, think); } finally { window.__vbusy--; }
+  }
+  async function sayInner(parts, think) {
+    const el = document.createElement('div'); el.className = 'msg v'; el.innerHTML = '<span class="who">VERA</span><span class="typing"><i></i><i></i><i></i></span>'; log.append(el); scrollLog();
+    await sleep(think != null ? think : 380 + Math.random() * 320); el.querySelector('.typing').remove();
+    for (let i = 0; i < parts.length; i++) {
+      const d = document.createElement('div'); d.className = 'pt'; el.append(d);
+      if (i === 0 && !/[<&]/.test(parts[0]) && !RM) { for (let k = 0; k <= parts[0].length; k += 2) { d.textContent = parts[0].slice(0, k); if (k % 8 === 0) scrollLog(); await sleep(11); } d.textContent = parts[0]; }
+      else { d.innerHTML = parts[i]; d.classList.add('in'); await sleep(110); }
+      scrollLog();
+    }
+    return el;
+  }
+  const acts = list => `<div class="acts">${list.map(([t, a, x]) => `<button data-act="${a}"${x ? ` data-x="${esc(x)}"` : ''}>${t}</button>`).join('')}</div>`;
+  const flagList = (fl, n = 4) => `<ul>${fl.slice(0, n).map(f => `<li class="${f.lvl === 'ok' ? 'ok' : f.lvl === 'warn' ? 'warn' : 'bad'}">${esc(f.txt)}</li>`).join('')}</ul>`;
+  const go = sel => { const el = $(sel); if (el) el.scrollIntoView({ behavior: RM ? 'auto' : 'smooth', block: 'start' }); };
+  log.addEventListener('click', async e => {
+    const b = e.target.closest('button[data-act]'); if (!b) return; const a = b.dataset.act, x = b.dataset.x;
+    if (a === 'connect') { await pickWallet(); if (WAL.acct) ask('scan my wallet'); }
+    else if (a === 'goto') go(x);
+    else if (a === 'report') { const [t, q] = x.split('|'); go('#check'); runCheck(t, q); }
+    else if (a === 'guard') { go('#guard'); guard(x); }
+    else if (a === 'buy') { await setTrade(USDC_MINT, x, 25); go('#trade'); }
+    else if (a === 'ask') ask(x);
+  });
+  document.addEventListener('click', async e => { const b = e.target.closest('#report [data-act="buy"]'); if (!b) return; await setTrade(USDC_MINT, b.dataset.mint, 25); go('#trade'); });
+  async function setTrade(from, to, amount) { await loadTokens([from, to]).catch(() => { }); if (!TOK[from] || !TOK[to]) { toast('Jupiter doesn\'t know that token'); return false; } tr.from = from; tr.to = to; tIn.value = String(+(+amount).toFixed(6)); paintTok(); await requote(); return true; }
+
+  async function chatCoin(mint) {
+    const r = await checkCoin(mint); if (r.none) return say([r.say]);
+    const f = r.facts.reduce((o, [k, v]) => (o[k] = v, o), {});
+    return say([`${r.title}: ${r.score}/100, ${VWORD[r.verdict].toLowerCase()}. ${r.say}`, `<span class="kv">Price <b>${f.Price}</b> · Mcap <b>${f['Market cap']}</b> · Liquidity <b>${f.Liquidity}</b> · Holders <b>${f.Holders}</b></span>`, flagList(r.flags), acts([['Full report', 'report', 'coin|' + r.mint], ['Trade it', 'buy', r.mint]])]);
+  }
+  async function chatAddr(addr) {
+    const info = await rpc('getAccountInfo', [addr, { encoding: 'jsonParsed' }]); const v = info && info.value;
+    if (!v) return say(['That address is empty: no SOL, no data, nothing on it yet.']);
+    const p = v.data && v.data.parsed;
+    if ((v.owner === TOKEN || v.owner === TOKEN22) && p && p.type === 'mint') return chatCoin(addr);
+    if ((v.owner === TOKEN || v.owner === TOKEN22) && p && p.type === 'account') { const i = p.info; await loadTokens([i.mint]).catch(() => { }); return say([`That's a token account holding ${fmt(+i.tokenAmount.uiAmountString)} ${sym(i.mint)}.`, `It belongs to <b>${short(i.owner)}</b>.`, acts([['Scan the owner', 'guard', i.owner]])]); }
+    if (v.executable) return say([`That's a program${PROGS[addr] ? ': ' + PROGS[addr] : ''}. Programs don't hold your coins, they move them.`]);
+    if (v.owner === SYS) { const g = await scanWallet(addr); Object.assign(G, g); $('#gq').value = addr; renderGuard(g);
+      const bad = g.approvals.length + g.bait.length + g.frozen.length;
+      return say([`A wallet with ${fmt(g.sol, 4)} SOL and ${g.count} token account${g.count === 1 ? '' : 's'}. ${bad ? `I found ${bad} thing${bad === 1 ? '' : 's'} you should deal with.` : 'Nothing anyone can drain.'}`, `<span class="kv">Approvals <b>${g.approvals.length}</b> · Bait <b>${g.bait.length}</b> · Freezable <b>${g.freezable.length}</b> · Rent to take back <b>${fmt(g.rent, 4)} SOL</b></span>`, acts([['Open the guard', 'goto', '#guard']])]); }
+    return say([`That account belongs to the program ${PROGS[v.owner] || short(v.owner)}.`]);
+  }
+  async function chatLink(u) {
+    const r = checkLink(u); if (r.none) return say([r.say]);
+    return say([`${r.title}: ${r.score}/100. ${r.say}`, flagList(r.flags), acts([['Full report', 'report', 'link|' + u]])]);
+  }
+  async function chatTx(s) {
+    const r = await checkTx(s); if (r.none) return say([r.say]);
+    const mv = r.sim ? [r.sim.sol != null ? `SOL ${r.sim.sol > 0 ? '+' : ''}${fmt(r.sim.sol, 6)}` : '', ...r.sim.toks.map(t => `${t.delta > 0 ? '+' : '−'}${fmt(Math.abs(t.delta))} ${sym(t.mint)}`)].filter(Boolean).join(' · ') : '';
+    return say([`${r.title}. ${r.say}`, mv ? `<span class="kv">If you sign it: <b>${esc(mv)}</b></span>` : '', flagList(r.flags), acts([['Full report', 'report', 'tx|' + s.replace(/\s+/g, '')]])].filter(Boolean));
+  }
+  const STOP = new Set(['buy', 'sell', 'swap', 'trade', 'convert', 'me', 'some', 'of', 'worth', 'with', 'using', 'for', 'to', 'into', 'and', 'my', 'the', 'a', 'an', 'usd', 'dollars', 'dollar', 'please', 'pls', 'now', 'in', 'get', 'i', 'want', 'can', 'you', 'could']);
+  async function chatTrade(q) {
+    const w = q.replace(/[,?!]/g, ' ').split(/\s+/).filter(Boolean), lo = w.map(x => x.toLowerCase());
+    const side = lo.includes('sell') ? 'sell' : lo.includes('buy') ? 'buy' : 'swap';
+    const ni = lo.findIndex(x => /^\$?\d+(\.\d+)?k?$/.test(x)); const n = ni < 0 ? null : parseFloat(lo[ni].replace('$', '')) * (/k$/.test(lo[ni]) ? 1000 : 1);
+    const dollar = ni >= 0 && (lo[ni].startsWith('$') || /^(usd|dollars?|bucks)$/.test(lo[ni + 1] || ''));
+    const after = (...k) => { const i = lo.findIndex(x => k.includes(x)); return i >= 0 && w[i + 1] && !/^\d/.test(w[i + 1].replace('$', '')) ? w[i + 1].replace(/^\$/, '') : null; };
+    const pay = after('with', 'using'), get = after('to', 'for', 'into');
+    const syms = w.filter((x, i) => i !== ni && !STOP.has(lo[i]) && /^\$?[a-z0-9]{2,12}$/i.test(x) && !/^\d/.test(x.replace('$', ''))).map(x => x.replace(/^\$/, ''));
+    let A, Bs;   // A = what you pay, Bs = what you get
+    if (side === 'buy') { Bs = syms.find(s => !pay || s.toLowerCase() !== pay.toLowerCase()); A = pay || (Bs && Bs.toUpperCase() === 'USDC' ? 'SOL' : 'USDC'); }
+    else if (side === 'sell') { A = syms[0]; Bs = get || (A && A.toUpperCase() === 'USDC' ? 'SOL' : 'USDC'); }
+    else { A = syms[0]; Bs = get || syms[1]; }
+    if (!A || !Bs) return say(['Tell me what and with what, like “buy $20 of JUP with USDC” or “swap 1 SOL to BONK”.']);
+    const [fa, fb] = await Promise.all([resolveSym(A), resolveSym(Bs)]);
+    if (!fa || !fb) return say([`I can't find a verified token called ${(!fa ? A : Bs).toUpperCase()}. Paste its address instead.`]);
+    if (fa.mint === fb.mint) return say(['That\'s the same token twice.']);
+    let amtIn = n || (side === 'buy' ? 25 : 1);
+    if (dollar || (side === 'buy' && n)) {
+      const pr = await priceOf([fa.mint, fb.mint]).catch(() => ({})); const pa = pr[fa.mint] && pr[fa.mint].usdPrice, pb = pr[fb.mint] && pr[fb.mint].usdPrice;
+      const STABLE = [USDC_MINT, 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB'];
+      if (dollar) { if (STABLE.includes(fa.mint)) amtIn = n; else { if (!pa) return say(['Jupiter has no price for that right now. Try again in a moment.']); amtIn = amtIn / pa; } }
+      else if (side === 'buy') { if (!pa || !pb) return say(['Jupiter has no price for that right now. Try again in a moment.']); amtIn = n * pb / pa; }
+    }
+    const ok = await setTrade(fa.mint, fb.mint, +amtIn.toPrecision(6)); if (!ok) return;
+    if (!tr.q) return say([`Jupiter found no route from ${fa.symbol} to ${fb.symbol} right now.`]);
+    const out = +tr.q.outAmount / 10 ** fb.decimals;
+    return say([`Best route right now: you pay ${fmt(amtIn)} ${fa.symbol}, you get about ${fmt(out)} ${fb.symbol}.`, `<span class="kv">Via <b>${esc(routeLabel(tr.q))}</b> · Price impact <b>${(+tr.q.priceImpactPct * 100).toFixed(2)}%</b> · Max slippage <b>${tr.slip / 100}%</b></span>`, acts(WAL.acct ? [['Review and sign', 'goto', '#trade']] : [['Connect wallet', 'connect'], ['See the route', 'goto', '#trade']])]);
+  }
+  async function chatMyWallet() {
+    if (!WAL.acct) return say(['Connect your wallet and I\'ll sweep it. Or paste any address and I\'ll scan it read-only.', acts([['Connect wallet', 'connect']])]);
+    return chatAddr(WAL.acct.address);
+  }
+  function chatQuantum() {
+    return say(['Every Solana wallet signs with ed25519. A big enough quantum computer can work your private key out from your public address.', 'My vault answers to a different key: <b>SLH-DSA</b>, a signature built only from hashes (NIST FIPS 205). There is no curve for a quantum computer to solve. Solana set <b>March 31, 2027</b> for post-quantum security on mainnet.', acts([['Make a quantum key', 'goto', '#vault'], ['Q-Day clock', 'goto', '#qday']])]);
+  }
+  async function chatTrending() {
+    if (!WATCH.length) await loadWatch();
+    if (!WATCH.length) return say(['Jupiter isn\'t answering right now. Ask me again in a minute.']);
+    return say(['Trending on Jupiter in the last 5 minutes, scored:', `<ul>${WATCH.slice(0, 5).map(({ t, sc }) => `<li class="${sc.verdict}"><b>${esc(t.symbol)}</b> ${big(t.mcap)} · ${sc.s}/100 ${VWORD[sc.verdict].toLowerCase()}</li>`).join('')}</ul>`, acts(WATCH.slice(0, 3).map(({ t }) => ['Check ' + esc(t.symbol), 'report', 'coin|' + t.id]))]);
+  }
+  async function chatPrice(q) {
+    const s = (q.match(/\$?([a-z0-9]{2,12})\s*(?:price|\?|$)/i) || q.match(/(?:price of|is|of)\s+\$?([a-z0-9]{2,12})/i) || [])[1];
+    const t = s && await resolveSym(s); if (!t) return say(['Which token? Say “price of JUP” or paste its address.']);
+    const p = await priceOf([t.mint]).catch(() => ({})), x = p[t.mint];
+    return say([`${t.symbol} is ${usd(x && x.usdPrice)} right now${x && x.priceChange24h != null ? `, ${pctTxt(x.priceChange24h)} in 24 hours` : ''}.`, acts([['Check it', 'report', 'coin|' + t.mint], ['Trade it', 'buy', t.mint]])]);
+  }
+  function chatHello() { return say(['I\'m Vera. I check coins, links, wallets and transactions before you sign. I find the best route when you trade. And I keep a key a quantum computer can\'t fake.', acts([['Check a coin', 'ask', 'check JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN'], ['What\'s trending?', 'ask', 'what\'s trending?'], ['Scan my wallet', 'ask', 'scan my wallet']])]); }
+  async function handle(q) {
+    const lo = q.toLowerCase(), compact = q.replace(/\s+/g, '');
+    const url = q.match(/((?:https?:\/\/)?(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?(?:\/[^\s?]*)?(?:\?[^\s]*)?)/i);
+    const addr = q.match(/\b[1-9A-HJ-NP-Za-km-z]{32,44}\b/);
+    if (compact.length > 160 && /^[A-Za-z0-9+/=]+$/.test(compact)) return chatTx(compact);
+    if (/\b(buy|sell|swap|convert)\b/.test(lo) || /^trade\s/.test(lo)) return chatTrade(q);
+    if (addr) return chatAddr(addr[0]);
+    if (url && /[a-z]/i.test(url[1].split('.').pop())) return chatLink(url[1]);
+    if (/(my wallet|my bag|approvals|drain)/.test(lo)) return chatMyWallet();
+    if (/(quantum|q-?day|vault|slh|post-quantum|shor)/.test(lo)) return chatQuantum();
+    if (/(trending|what'?s hot|watching|movers)/.test(lo)) return chatTrending();
+    if (/\b(price|worth)\b|how much is/.test(lo)) return chatPrice(q);
+    if (/^(hi|hey|hello|gm|yo|sup|hej)\b|who are you|what are you|what can you|help/.test(lo)) return chatHello();
+    const tk = q.trim().match(/^(?:check|scan|is)?\s*\$?([a-z0-9]{2,10})(?:\s+safe)?\??$/i);
+    if (tk) return chatCoin(tk[1]);
+    return say(['I didn\'t catch that. Paste a token address, a link, a wallet or a transaction, or say something like “buy $20 of JUP”.']);
+  }
+  async function ask(q) {
+    q = (q || '').trim(); if (!q) return; me(q);
+    try { await handle(q); } catch (e) { say([`Something didn't answer (${e.message || 'unknown'}). Try again in a moment.`]); }
+  }
+  window.__ask = ask;
+  $('#askf').addEventListener('submit', e => { e.preventDefault(); const v = $('#ask').value; $('#ask').value = ''; ask(v); });
+  $('#chips').addEventListener('click', e => { const b = e.target.closest('button[data-q]'); if (b) ask(b.dataset.q); });
+
+  // ---------------------------------------------------------------- wallet changes ripple through
+  addEventListener('vera:wallet', e => {
+    goBtn(); const a = e.detail && e.detail.address;
+    if (a && !$('#gq').value) $('#gq').value = a;
+    if (G.addr) renderGuard(G);
+  });
+
+  // ---------------------------------------------------------------- the chain she reads, right now
+  const pulse = $('#pulse');
+  async function readPulse() {
+    if (!pulse) return;
+    try {
+      const [slot, perf, ep] = await Promise.all([rpc('getSlot'), rpc('getRecentPerformanceSamples', [4]), rpc('getEpochInfo')]);
+      const tps = perf && perf.length ? perf.reduce((s, p) => s + p.numTransactions / p.samplePeriodSecs, 0) / perf.length : null;
+      pulse.innerHTML = `<span><i class="dot"></i>SOLANA RIGHT NOW</span><span>SLOT <b>${slot.toLocaleString('en-US')}</b></span><span>TX/S <b>${tps ? Math.round(tps).toLocaleString('en-US') : '—'}</b></span><span>EPOCH <b>${ep.epoch}</b> <b>${(ep.slotIndex / ep.slotsInEpoch * 100).toFixed(1)}%</b></span>`;
+    } catch (e) { pulse.innerHTML = '<span>SOLANA · the node didn\'t answer, she\'ll ask again</span>'; }
+  }
+  let pvis = false; if (pulse && 'IntersectionObserver' in window) new IntersectionObserver(es => { pvis = es[0].isIntersecting; if (pvis) readPulse(); }).observe(pulse);
+  setInterval(() => { if (pvis && !document.hidden) readPulse(); }, 8000);
+
+  // ---------------------------------------------------------------- start
+  paintTok(); goBtn();
+  loadTokens(POP).then(() => { paintTok(); requote(); }).catch(() => { requote(); });
+  loadWatch(); setInterval(() => { if (!document.hidden) loadWatch(); }, 60000);
+  const hello = () => say(['I\'m Vera. Paste a coin, a link, a wallet or a transaction and I\'ll check it before you sign. Or tell me what to buy.'], 700);
+  if (window.__entered) hello(); else addEventListener('vera:in', hello, { once: true });
+})();
